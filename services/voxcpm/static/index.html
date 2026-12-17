@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VoxCPM Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-container">
+
+    <!-- Header -->
+    <header class="app-header">
+      <div class="header-inner">
+        <div class="logo-group">
+          <div class="logo-icon">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+              <line x1="12" y1="19" x2="12" y2="23"/>
+              <line x1="8" y1="23" x2="16" y2="23"/>
+            </svg>
+          </div>
+          <div>
+            <h1 class="logo-text">VoxCPM Studio</h1>
+            <p class="logo-sub">Multilingual TTS &middot; Voice Design &middot; Voice Cloning</p>
+          </div>
+        </div>
+        <div class="header-badge" id="statusBadge">
+          <span class="status-dot"></span>
+          <span class="status-text">Ready</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Tab Navigation -->
+    <nav class="tab-nav">
+      <button class="tab-btn active" data-tab="design">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 19l7-7 3 3-7 7-3-3z"/>
+          <path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/>
+          <path d="M2 2l7.586 7.586"/>
+          <circle cx="11" cy="11" r="2"/>
+        </svg>
+        语音设计
+      </button>
+      <button class="tab-btn" data-tab="clone">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+        </svg>
+        语音克隆
+      </button>
+    </nav>
+
+    <!-- Design Tab -->
+    <main class="tab-panel active" id="panel-design">
+      <div class="panel-grid">
+        <section class="card input-card">
+          <h2 class="card-title">语音设计</h2>
+          <p class="card-desc">通过自然语言描述创造全新声音，无需参考音频</p>
+
+          <div class="form-group">
+            <label for="designDesc">声音描述</label>
+            <textarea id="designDesc" rows="3" placeholder="例如：年轻女性，温柔甜美，语速适中，带有轻微微笑感&#10;或：A deep male voice, calm and authoritative, slow pace"></textarea>
+            <span class="hint">描述目标声音的特征：性别、年龄、语气、情绪、语速等（支持中英文）</span>
+          </div>
+
+          <div class="form-group">
+            <label for="designText">目标文本 <span class="required">*</span></label>
+            <textarea id="designText" rows="4" placeholder="输入需要合成的文本内容..."></textarea>
+          </div>
+
+          <!-- Advanced -->
+          <details class="advanced-panel">
+            <summary>高级设置</summary>
+            <div class="advanced-body">
+              <div class="param-row">
+                <div class="param-item">
+                  <label for="designCfg">CFG 引导强度</label>
+                  <div class="slider-group">
+                    <input type="range" id="designCfg" min="1.0" max="3.0" step="0.1" value="2.0" />
+                    <span class="slider-val" id="designCfgVal">2.0</span>
+                  </div>
+                  <span class="hint" style="margin-top:4px">越高越贴合描述，过高可能失真（推荐 2.0）</span>
+                </div>
+                <div class="param-item">
+                  <label for="designSteps">LocDiT 步数</label>
+                  <div class="slider-group">
+                    <input type="range" id="designSteps" min="1" max="50" step="1" value="10" />
+                    <span class="slider-val" id="designStepsVal">10</span>
+                  </div>
+                  <span class="hint" style="margin-top:4px">越多越清晰，越慢；快速预览用 5-8，高质量用 20-30</span>
+                </div>
+              </div>
+              <div class="param-row" style="margin-top:0.75rem">
+                <div class="param-item">
+                  <label for="designSpeed">语速调节</label>
+                  <div class="slider-group">
+                    <input type="range" id="designSpeed" min="0.5" max="2.0" step="0.05" value="1.0" />
+                    <span class="slider-val" id="designSpeedVal">1.0×</span>
+                  </div>
+                  <span class="hint" style="margin-top:4px">后处理时间拉伸，不改变音色</span>
+                </div>
+                <div class="param-item">
+                  <label for="designSeed">Seed</label>
+                  <input type="number" id="designSeed" min="0" step="1" placeholder="留空 = 随机" />
+                  <span class="hint seed-used" style="margin-top:4px" id="designSeedUsed">同一 seed + 同样的文字和参数 = 同样的声音</span>
+                </div>
+              </div>
+            </div>
+          </details>
+
+          <button class="btn-primary" id="btnDesign" onclick="handleDesign()">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+            生成语音
+          </button>
+        </section>
+
+        <section class="card result-card">
+          <h2 class="card-title">生成结果</h2>
+          <div class="result-area" id="designResult">
+            <div class="empty-state">
+              <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.3">
+                <path d="M9 18V5l12-2v13"/>
+                <circle cx="6" cy="18" r="3"/>
+                <circle cx="18" cy="16" r="3"/>
+              </svg>
+              <p>设计你的声音，结果将在此展示</p>
+            </div>
+          </div>
+
+          <!-- Examples -->
+          <div class="examples-section">
+            <h3>示例</h3>
+            <div class="example-chips">
+              <button class="chip" onclick="fillDesignExample('深宫太后','中老年女性，声音低沉阴冷，语速缓慢而有力，字字深思熟虑，带有深不可测的城府与威慑感','哀家在这深宫待了四十年，什么风浪没见过？你以为瞒得过哀家？')">深宫太后</button>
+              <button class="chip" onclick="fillDesignExample('暴躁教练','暴躁的中年男声，语速快，充满无奈和愤怒','踩离合！踩刹车啊！你往哪儿开呢？前面是树你看不见吗？')">暴躁教练</button>
+              <button class="chip" onclick="fillDesignExample('温柔少女','年轻女孩，声音轻柔甜美，语速缓慢，略带忧郁和傲娇','我才没有要你留下来呢…又不是我在意你。只是…你走了以后，为什么还是会这么难过呢？')">温柔少女</button>
+              <button class="chip" onclick="fillDesignExample('Surfer Dude','Relaxed young male voice, slightly nasal, lazy drawl, very casual and chill','Dude, did you see that set? The waves out there are totally gnarly today.')">Surfer Dude</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- Clone Tab -->
+    <main class="tab-panel" id="panel-clone">
+      <div class="panel-grid">
+        <section class="card input-card">
+          <h2 class="card-title">语音克隆</h2>
+          <p class="card-desc">上传参考音频，克隆声音来朗读新的文本</p>
+
+          <!-- Voice Source Toggle -->
+          <div class="voice-source-toggle">
+            <button class="source-btn active" data-source="upload" onclick="switchVoiceSource('upload')">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="17 8 12 3 7 8"/>
+                <line x1="12" y1="3" x2="12" y2="15"/>
+              </svg>
+              上传音频
+            </button>
+            <button class="source-btn" data-source="saved" onclick="switchVoiceSource('saved')">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+                <circle cx="12" cy="7" r="4"/>
+              </svg>
+              已保存音色
+            </button>
+          </div>
+
+          <!-- Source: Upload Audio -->
+          <div id="sourceUpload">
+            <div class="form-group">
+              <label>参考音频 <span class="required">*</span></label>
+              <div class="upload-zone" id="uploadZone">
+                <input type="file" id="cloneAudio" accept="audio/*" />
+                <div class="upload-placeholder" id="uploadPlaceholder">
+                  <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                    <polyline points="17 8 12 3 7 8"/>
+                    <line x1="12" y1="3" x2="12" y2="15"/>
+                  </svg>
+                  <p>点击或拖拽上传音频文件</p>
+                  <span class="hint">支持 WAV / MP3 / FLAC 等格式</span>
+                </div>
+                <div class="upload-preview hidden" id="uploadPreview">
+                  <div class="preview-info">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+                    <span id="audioFileName">file.wav</span>
+                    <button class="btn-icon" onclick="clearAudio()" title="移除">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                    </button>
+                  </div>
+                  <audio id="refAudioPlayer" controls></audio>
+                </div>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label for="cloneRefText">
+                范本文本
+                <span class="optional-tag">可选</span>
+              </label>
+              <div class="ref-text-row">
+                <textarea id="cloneRefText" rows="2" placeholder="参考音频对应的文字内容（提供后可实现极致克隆效果）"></textarea>
+                <button class="btn-secondary btn-sm" id="btnASR" onclick="handleASR()" title="自动识别参考音频文本">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
+                  识别
+                </button>
+              </div>
+              <span class="hint">提供范本文本可启用「极致克隆」模式，完整还原音色、节奏、情感等声音细节</span>
+            </div>
+
+            <!-- Save Voice Button -->
+            <div class="form-group">
+              <div class="save-voice-row">
+                <input type="text" id="saveVoiceName" class="save-voice-input" placeholder="为这个音色起个名字..." />
+                <button class="btn-secondary btn-sm" id="btnSaveVoice" onclick="handleSaveVoice()">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/>
+                    <polyline points="17 21 17 13 7 13 7 21"/>
+                    <polyline points="7 3 7 8 15 8"/>
+                  </svg>
+                  保存音色
+                </button>
+              </div>
+              <span class="hint">保存后可无限次使用此音色，无需重复上传音频</span>
+            </div>
+          </div>
+
+          <!-- Source: Saved Voices -->
+          <div id="sourceSaved" class="hidden">
+            <div class="form-group">
+              <label>选择已保存的音色 <span class="required">*</span></label>
+              <div class="saved-voices-list" id="savedVoicesList">
+                <div class="empty-state small-empty">
+                  <p>加载中...</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="cloneStylePrompt">
+              语气风格描述
+              <span class="optional-tag">可选</span>
+            </label>
+            <div class="style-input-row">
+              <input type="text" id="cloneStylePrompt" placeholder="例如：开心地、语速轻快  或  悲伤低沉、语速缓慢  或  严肃认真" oninput="onStyleInputChange()" />
+              <span class="style-active-badge hidden" id="styleActiveBadge"></span>
+            </div>
+            <span class="hint">用自然语言描述说话时的情绪和语气，让克隆声音更具表现力</span>
+            <div class="style-chips">
+              <button class="style-chip" data-value="开心地，语速轻快，充满活力" onclick="setStyleChip(this.dataset.value)">😄 开心</button>
+              <button class="style-chip" data-value="悲伤地，语速缓慢，声音低沉，略带哽咽" onclick="setStyleChip(this.dataset.value)">😢 悲伤</button>
+              <button class="style-chip" data-value="严肃认真，语速平稳，字正腔圆，沉稳权威" onclick="setStyleChip(this.dataset.value)">🎙️ 严肃</button>
+              <button class="style-chip" data-value="兴奋地，语速较快，充满热情，音调偏高" onclick="setStyleChip(this.dataset.value)">🔥 兴奋</button>
+              <button class="style-chip" data-value="平静温柔，语速舒缓，富有亲和力，声音轻柔" onclick="setStyleChip(this.dataset.value)">🌿 温柔</button>
+              <button class="style-chip" data-value="愤怒地，语气激动，语速急促，声音有力" onclick="setStyleChip(this.dataset.value)">😤 愤怒</button>
+              <button class="style-chip" data-value="俏皮调侃，语速轻快，带有轻微上扬的尾音" onclick="setStyleChip(this.dataset.value)">😏 俏皮</button>
+              <button class="style-chip" data-value="哭泣中，声音哽咽，断断续续，情绪崩溃" onclick="setStyleChip(this.dataset.value)">😭 哭腔</button>
+              <button class="style-chip" data-value="恐惧颤抖，声音发颤，语速不稳，带有惊慌" onclick="setStyleChip(this.dataset.value)">😨 恐惧</button>
+              <button class="style-chip" data-value="冷漠疏离，语调平淡，毫无起伏，语速均匀" onclick="setStyleChip(this.dataset.value)">😑 冷漠</button>
+              <button class="style-chip" data-value="惊讶地，语调急促上扬，带有不可置信的感觉" onclick="setStyleChip(this.dataset.value)">😲 惊讶</button>
+              <button class="style-chip" data-value="委屈地，声音轻柔，带有明显的撒娇和不满" onclick="setStyleChip(this.dataset.value)">🥺 委屈</button>
+              <button class="style-chip" data-value="蔑视地，语调轻描淡写，带有明显的不屑和讽刺" onclick="setStyleChip(this.dataset.value)">😒 蔑视</button>
+              <button class="style-chip" data-value="微微醉酒，吐字略有模糊，语调飘忽，带有慵懒感" onclick="setStyleChip(this.dataset.value)">🍺 醉意</button>
+              <button class="style-chip" data-value="昏昏欲睡，声音低沉慵懒，语速缓慢，气息绵长" onclick="setStyleChip(this.dataset.value)">😴 困倦</button>
+              <button class="style-chip" data-value="新闻播报风格，字正腔圆，语速适中，沉稳克制，毫无个人情感" onclick="setStyleChip(this.dataset.value)">📰 播报</button>
+              <button class="style-chip" data-value="讲故事般娓娓道来，声音温暖，语速舒缓，富有画面感" onclick="setStyleChip(this.dataset.value)">📖 叙事</button>
+              <button class="style-chip" data-value="耳语般压低声音，气声明显，像在耳边轻声细语" onclick="setStyleChip(this.dataset.value)">🤫 耳语</button>
+              <button class="style-chip" data-value="充满磁性，声音低沉浑厚，语速适中，极具感染力" onclick="setStyleChip(this.dataset.value)">🎵 磁性</button>
+              <button class="style-chip" data-value="活泼可爱，语调上扬，语速轻快，充满孩子气" onclick="setStyleChip(this.dataset.value)">🌟 可爱</button>
+              <button class="style-chip" data-value="confident and energetic, upbeat pace, clear articulation" onclick="setStyleChip(this.dataset.value)">💼 英 活力</button>
+              <button class="style-chip" data-value="calm and soothing, slow pace, warm and reassuring tone" onclick="setStyleChip(this.dataset.value)">🧘 英 平静</button>
+              <button class="style-chip" data-value="dramatic and theatrical, expressive, with emotional peaks and valleys" onclick="setStyleChip(this.dataset.value)">🎭 英 戏剧</button>
+              <button class="style-chip style-chip-clear" onclick="setStyleChip('')">✕ 清除</button>
+            </div>
+          </div>
+
+          <!-- Speed & Pause Controls -->
+          <div class="form-group speed-pause-group">
+            <div class="speed-pause-row">
+              <div class="speed-item">
+                <label for="cloneSpeed">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                  语速
+                </label>
+                <div class="speed-slider-row">
+                  <span class="speed-end-label">慢</span>
+                  <input type="range" id="cloneSpeed" min="0.5" max="2.0" step="0.05" value="1.0" />
+                  <span class="speed-end-label">快</span>
+                  <span class="slider-val" id="cloneSpeedVal">1.0×</span>
+                </div>
+              </div>
+              <div class="speed-item">
+                <label for="clonePause">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+                  停顿
+                </label>
+                <div class="speed-slider-row">
+                  <span class="speed-end-label">无</span>
+                  <input type="range" id="clonePause" min="0.0" max="3.0" step="0.25" value="1.0" />
+                  <span class="speed-end-label">长</span>
+                  <span class="slider-val" id="clonePauseVal">1.0×</span>
+                </div>
+              </div>
+            </div>
+            <span class="hint">语速：调整最终音频播放速度（不改变音色）。停顿：控制句间静音时长，0 = 无停顿，1 = 自然停顿</span>
+          </div>
+
+          <div class="form-group">
+            <label for="cloneSeed">Seed</label>
+            <input type="number" id="cloneSeed" min="0" step="1" placeholder="留空 = 随机" />
+            <span class="hint seed-used" id="cloneSeedUsed">同一 seed + 同样的文字和参数 = 同样的声音</span>
+          </div>
+
+          <div class="form-group">
+            <label for="cloneTargetText">目标文本 <span class="required">*</span></label>
+            <textarea id="cloneTargetText" rows="4" placeholder="输入需要用克隆声音朗读的文本..."></textarea>
+          </div>
+
+          <!-- Advanced -->
+          <details class="advanced-panel">
+            <summary>高级设置</summary>
+            <div class="advanced-body">
+              <div class="param-row">
+                <div class="param-item">
+                  <label for="cloneCfg">CFG 引导强度</label>
+                  <div class="slider-group">
+                    <input type="range" id="cloneCfg" min="1.0" max="3.0" step="0.1" value="2.0" />
+                    <span class="slider-val" id="cloneCfgVal">2.0</span>
+                  </div>
+                  <span class="hint" style="margin-top:4px">越高越贴合描述，过高可能失真（推荐 2.0）</span>
+                </div>
+                <div class="param-item">
+                  <label for="cloneSteps">LocDiT 步数</label>
+                  <div class="slider-group">
+                    <input type="range" id="cloneSteps" min="1" max="50" step="1" value="10" />
+                    <span class="slider-val" id="cloneStepsVal">10</span>
+                  </div>
+                  <span class="hint" style="margin-top:4px">越多越清晰，越慢；快速预览用 5-8，高质量用 20-30</span>
+                </div>
+              </div>
+            </div>
+          </details>
+
+          <button class="btn-primary" id="btnClone" onclick="handleClone()">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+            生成克隆语音
+          </button>
+        </section>
+
+        <section class="card result-card">
+          <h2 class="card-title">克隆结果</h2>
+          <div class="result-area" id="cloneResult">
+            <div class="empty-state">
+              <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.3">
+                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+              </svg>
+              <p>上传参考音频并输入目标文本，开始克隆</p>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,1270 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#000000">
+<title>图趣千颜 · 和主播聊天</title>
+<meta name="description" content="打开就能和主播面对面聊天，不用注册。">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Crect width='256' height='256' rx='56' fill='%23000'/%3E%3Cpath fill='%23c6f432' d='M128,24A104,104,0,0,0,36.18,176.88L24.83,210.93a16,16,0,0,0,20.24,20.24l34.05-11.35A104,104,0,1,0,128,24ZM84,140a12,12,0,1,1,12-12A12,12,0,0,1,84,140Zm44,0a12,12,0,1,1,12-12A12,12,0,0,1,128,140Zm44,0a12,12,0,1,1,12-12A12,12,0,0,1,172,140Z'/%3E%3C/svg%3E">
+<!-- The page a viewer gets: pick a host, talk to it. ?host=<id> opens on that host.
+     Every open of the page is its own conversation (its own /offer session).
+     Nothing is drawn over the picture: the talk and the controls sit in the panel beside it (under it on a phone). -->
+<style>
+:root {
+  --bg: #000000; --panel: #181818; --raised: #272727; --line: #313131;
+  --text: #ffffff; --muted: #9b9b9b; --accent: #c6f432; --on-accent: #131209;
+  --ease: cubic-bezier(.32, .72, 0, 1);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); overflow: hidden; }
+body { font: 400 16px/24px Geist, "Noto Sans SC", "PingFang SC", system-ui, sans-serif; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; border: 0; background: none; padding: 0; }
+svg { display: block; width: 24px; height: 24px; fill: currentColor; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+[hidden] { display: none !important; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.app { height: 100dvh; display: flex; flex-direction: column; }
+
+/* ── picture ───────────────────────────────────────── */
+.stage { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--bg); touch-action: pan-x; }
+.stage > img, .stage > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center top;
+  transition: opacity 700ms var(--ease), transform 700ms var(--ease); }
+#cover { opacity: 1; }
+#cover.swap { opacity: 0; transform: scale(1.04); }
+#video { opacity: 0; }
+.live #video { opacity: 1; }
+.live #cover { opacity: 0; }
+.connecting #cover { animation: breathe 1600ms var(--ease) infinite alternate; }
+@keyframes breathe { to { opacity: .5; } }
+@keyframes rise { from { transform: translateY(16px); opacity: 0; } }
+
+/* ── panel ─────────────────────────────────────────── */
+.side { position: relative; flex: none; display: flex; flex-direction: column; min-height: 0; padding: 12px 16px calc(16px + var(--safe-bottom)); }
+.app:not(.idle) .side { height: 40dvh; }
+.head { display: flex; align-items: center; gap: 8px; flex: none; }
+.who { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+.who img { width: 40px; height: 40px; border-radius: 9999px; object-fit: cover; object-position: center top; flex: none; background: var(--raised); }
+.who div { min-width: 0; }
+.who b { display: block; font-size: 16px; line-height: 24px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.who span { display: flex; align-items: center; gap: 4px; font-size: 12px; line-height: 16px; color: var(--muted); }
+.who i { width: 8px; height: 8px; border-radius: 9999px; background: var(--muted); transition: background 700ms var(--ease); }
+.live .who i { background: var(--accent); }
+.round { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 9999px; background: var(--raised); flex: none;
+  transition: transform 300ms var(--ease), background 300ms var(--ease); }
+.round svg { width: 16px; height: 16px; }
+.round:hover { background: var(--line); transform: scale(1.04); }
+.round:active { transform: scale(.98); }
+.pill { height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: 9999px; background: var(--raised); flex: none;
+  font-size: 14px; line-height: 20px; font-weight: 600; transition: transform 300ms var(--ease), background 300ms var(--ease); }
+.pill svg { width: 16px; height: 16px; }
+.pill:hover { background: var(--line); }
+.pill:active { transform: scale(.98); }
+.app:not(.idle) .pill span { display: none; }
+
+/* ── start ─────────────────────────────────────────── */
+.gate { margin-top: auto; padding-top: 16px; animation: rise 700ms var(--ease); }
+.gate p { margin: 0; font-size: 14px; line-height: 20px; color: #d4d4d4; text-wrap: pretty; }
+.gate p.notice { color: var(--accent); }
+.primary { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; margin-top: 16px; padding: 12px; border-radius: 12px;
+  background: var(--accent); color: var(--on-accent); font-size: 16px; line-height: 24px; font-weight: 600;
+  transition: transform 300ms var(--ease), opacity 300ms var(--ease); }
+.primary svg { width: 16px; height: 16px; }
+.primary:hover { transform: translateY(-2px); }
+.primary:active { transform: scale(.98); }
+.primary:disabled { opacity: .6; cursor: default; transform: none; }
+
+/* ── chat ──────────────────────────────────────────── */
+.chat { flex: 1; min-height: 0; display: flex; flex-direction: column; margin-top: 12px; }
+.messages { flex: 1; min-height: 0; list-style: none; margin: 0 0 12px; padding: 0; overflow-y: auto; scrollbar-width: none;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.messages::-webkit-scrollbar { display: none; }
+.messages:empty::before { content: attr(data-empty); margin: auto; color: var(--muted); font-size: 14px; line-height: 20px; }
+.messages li { max-width: 85%; padding: 8px 12px; border-radius: 16px; background: var(--raised); font-size: 14px; line-height: 20px;
+  overflow-wrap: anywhere; animation: rise 500ms var(--ease); }
+.messages li:first-child { margin-top: auto; }
+.messages li.me { align-self: flex-end; background: var(--accent); color: var(--on-accent); }
+.messages li.thinking { color: var(--muted); animation: rise 500ms var(--ease), breathe 1200ms var(--ease) infinite alternate; }
+.messages li .sources { display: block; margin-top: 8px; padding-top: 6px; border-top: 1px solid rgba(127, 127, 127, .25);
+  color: var(--muted); font-size: 12px; line-height: 18px; }
+.messages li .sources b { display: block; margin-bottom: 2px; font-weight: 500; }
+.messages li .sources a { display: block; color: inherit; text-decoration: underline; overflow-wrap: anywhere; }
+.messages li.picture.pending, .messages li.work.pending { color: var(--muted); }
+.messages li.picture.failed, .messages li.work.failed { color: var(--muted); }
+/* ── what the viewer sends with a message, and the host's file work ── */
+.messages li .files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.messages li .files:first-child { margin-top: 0; }
+.messages li .files img { display: block; width: 96px; height: 96px; object-fit: cover; border-radius: 12px; cursor: zoom-in; }
+.messages li .files a.file { display: inline-block; max-width: 220px; padding: 6px 10px; border-radius: 10px; background: rgba(0, 0, 0, .14);
+  color: inherit; text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+.messages li.work { max-width: 100%; }
+.messages li.work.done { width: 100%; }
+.work .md { margin-top: 6px; font-size: 14px; line-height: 22px; }
+.work .md > :first-child { margin-top: 0; }
+.work .md :is(h3, h4, h5, h6) { margin: 12px 0 4px; font-size: 15px; line-height: 22px; }
+.work .md :is(p, ul, ol, blockquote, pre, .table) { margin: 6px 0; }
+.work .md :is(ul, ol) { padding-left: 20px; }
+.work .md ul { list-style: disc; }
+.work .md ol { list-style: decimal; }
+.work .md li { max-width: none; margin: 2px 0; padding: 0; border-radius: 0; background: none; animation: none; }  /* not a chat bubble */
+.work .md li.sub { margin-left: 16px; list-style-type: circle; }
+.work .md blockquote { padding-left: 10px; border-left: 3px solid var(--line); color: var(--muted); }
+.work .md :is(code, pre) { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+.work .md code { padding: 1px 4px; border-radius: 4px; background: var(--line); }
+.work .md pre { padding: 8px 10px; border-radius: 8px; background: var(--bg); overflow-x: auto; }
+.work .md pre code { padding: 0; background: none; }
+.work .md .table { overflow-x: auto; }
+.work .md table { border-collapse: collapse; font-size: 13px; line-height: 18px; }
+.work .md :is(th, td) { padding: 4px 8px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
+.work .md th { background: var(--line); }
+.work .md a { color: var(--accent); }
+.work .md hr { border: 0; border-top: 1px solid var(--line); }
+.work .actions { display: flex; gap: 8px; margin-top: 8px; }
+.work .actions button { padding: 4px 12px; border-radius: 9999px; background: var(--line); font-size: 13px; line-height: 20px; }
+.work .actions button:hover { background: var(--muted); color: var(--bg); }
+.attached { display: flex; flex-wrap: wrap; gap: 6px; flex: none; margin-bottom: 8px; list-style: none; padding: 0; }
+.attached:empty { display: none; }
+.attached li { display: flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 4px 4px 8px; border-radius: 12px; background: var(--raised);
+  font-size: 13px; line-height: 18px; }
+.attached li img { width: 32px; height: 32px; object-fit: cover; border-radius: 8px; }
+.attached li span { min-width: 0; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attached li small { color: var(--muted); white-space: nowrap; }
+.attached li.failed small { color: #ff8a80; white-space: normal; }
+.attached li.uploading { animation: breathe 1200ms var(--ease) infinite alternate; }
+.attached li button { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 9999px; flex: none; }
+.attached li button:hover { background: var(--line); }
+.attached li button svg { width: 12px; height: 12px; }
+.chat.dropping { outline: 2px dashed var(--accent); outline-offset: 4px; border-radius: 12px; }
+.messages li.picture img { display: block; width: 100%; max-width: 240px; margin-top: 6px; border-radius: 12px; cursor: zoom-in; }
+.voice-mode { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 4px 0;
+  font-size: 13px; color: var(--text); }
+.voice-mode input { accent-color: var(--accent); }
+.voice-mode select { background: var(--raised); color: var(--text); border: 1px solid var(--muted); border-radius: 5px; }
+#autoStatus { flex-basis: 100%; color: var(--muted); }
+.composer { display: flex; gap: 8px; flex: none; }
+.composer input { flex: 1; min-width: 0; height: 48px; padding: 0 16px; border: 1px solid transparent; border-radius: 9999px; background: var(--raised); outline: none;
+  font-size: 16px; transition: border-color 300ms var(--ease); }
+.composer input::placeholder { color: var(--muted); }
+.composer input:focus { border-color: var(--accent); }
+.send { width: 48px; height: 48px; display: grid; place-items: center; border-radius: 9999px; background: var(--accent); color: var(--on-accent); flex: none;
+  transition: transform 300ms var(--ease), opacity 300ms var(--ease); }
+.send:hover { transform: scale(1.04); }
+.send:active { transform: scale(.98); }
+.send:disabled { opacity: .4; cursor: default; transform: none; }
+.mic { background: var(--raised); color: var(--text); touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.mic[aria-busy="true"] { opacity: .65; }
+.mic.recording { background: var(--accent); color: var(--on-accent); animation: breathe 700ms var(--ease) infinite alternate; }
+/* ── camera: what the viewer shows the host; a preview in the panel, never over the picture ── */
+.round.on { background: var(--accent); color: var(--on-accent); }
+.round.on:hover { background: var(--accent); }
+.cam { display: flex; align-items: center; gap: 12px; flex: none; margin-top: 12px; }
+.cam video { width: 96px; height: 72px; border-radius: 12px; object-fit: cover; background: var(--raised); flex: none; }
+.cam.mirror video { transform: scaleX(-1); }
+.cam span { flex: 1; min-width: 0; font-size: 12px; line-height: 16px; color: var(--muted); }
+.cam-options { flex: 1; min-width: 0; display: grid; gap: 6px; }
+.cam-options label { display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
+.cam-options input { accent-color: var(--accent); }
+.cam-notice a { color: inherit; font-weight: 600; }
+.cam-notice { flex: none; margin: 12px 0 0; padding: 8px 12px; border-radius: 12px; background: var(--raised); color: var(--accent);
+  font-size: 14px; line-height: 20px; text-wrap: pretty; }
+.toast { position: absolute; left: 16px; right: 16px; top: 64px; padding: 8px 12px; border-radius: 12px; background: var(--line); font-size: 14px; line-height: 20px;
+  text-align: center; z-index: 5; animation: rise 500ms var(--ease); }
+
+/* ── hosts: closed until asked for ─────────────────── */
+.scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, .5); z-index: 9; opacity: 0; pointer-events: none; transition: opacity 500ms var(--ease); }
+.hosts { position: fixed; left: 0; right: 0; bottom: 0; max-height: 72dvh; z-index: 10; display: flex; flex-direction: column; border-radius: 24px 24px 0 0;
+  background: var(--panel); transform: translateY(100%); visibility: hidden; transition: transform 700ms var(--ease), opacity 700ms var(--ease), visibility 700ms; }
+.open .hosts { transform: none; visibility: visible; }
+.open .scrim { opacity: 1; pointer-events: auto; }
+.hosts header { display: flex; align-items: center; justify-content: space-between; padding: 16px 16px 8px 24px; }
+.hosts h2 { margin: 0; font-size: 18px; line-height: 28px; font-weight: 600; }
+.host-list { list-style: none; margin: 0; padding: 8px 16px calc(24px + var(--safe-bottom)); overflow-y: auto; display: grid; gap: 8px; }
+.host { display: flex; gap: 12px; width: 100%; padding: 8px; border: 1px solid transparent; border-radius: 16px; text-align: left; align-items: center;
+  transition: background 300ms var(--ease), transform 300ms var(--ease), border-color 300ms var(--ease); }
+.host:hover { background: var(--raised); }
+.host:active { transform: scale(.98); }
+.host[aria-current] { background: var(--raised); border-color: var(--line); }
+.host img { width: 64px; height: 80px; border-radius: 8px; object-fit: cover; object-position: center top; flex: none; background: var(--line); }
+.host div { min-width: 0; flex: 1; }
+.host b { display: flex; align-items: center; gap: 8px; font-size: 16px; line-height: 24px; font-weight: 600; }
+.host em { font-style: normal; font-size: 12px; line-height: 16px; font-weight: 400; color: var(--accent); }
+.host span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 14px; line-height: 20px; color: var(--muted); }
+.skeleton { height: 96px; border-radius: 16px; background: var(--raised); animation: breathe 1200ms var(--ease) infinite alternate; }
+.empty { padding: 24px 8px; color: var(--muted); font-size: 14px; line-height: 20px; }
+
+/* ── room to spare: the panel goes beside the picture ── */
+@media (min-width: 768px) and (min-aspect-ratio: 1/1) {
+  .app { flex-direction: row; justify-content: center; gap: 16px; padding: 16px; }
+  /* never larger than the stream's own pixels (--native-w/h, set from the picture): the browser's
+     enlarging softened the face; the panel keeps its full height beside it */
+  .stage { flex: 0 1 auto; aspect-ratio: var(--stream-ratio, 800 / 992); height: 100%; align-self: center; border-radius: 24px; background: var(--panel);
+    max-width: min(calc(100% - 376px), var(--native-w, 100%)); max-height: var(--native-h, 100%); }
+  .side, .app:not(.idle) .side { width: 360px; height: 100%; padding: 16px; border-radius: 24px; background: var(--panel); }
+  .hosts { position: absolute; inset: 0; max-height: none; border-radius: 24px; transform: translateY(16px); opacity: 0; }
+  .open .hosts { opacity: 1; }
+  .hosts .host-list { padding-bottom: 16px; }
+  .scrim { background: transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="i-x" viewBox="0 0 256 256"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></symbol>
+  <symbol id="i-clip" viewBox="0 0 256 256"><path d="M209.66,122.34a8,8,0,0,1,0,11.32l-82.05,82a56,56,0,0,1-79.2-79.21L147.67,35.73a40,40,0,1,1,56.61,56.55L105,193A24,24,0,1,1,71,159L154.3,74.38A8,8,0,1,1,165.7,85.6L82.39,170.31a8,8,0,1,0,11.27,11.36L192.93,81A24,24,0,1,0,159,47L59.76,147.68a40,40,0,1,0,56.53,56.62l82.06-82A8,8,0,0,1,209.66,122.34Z"/></symbol>
+  <symbol id="i-send" viewBox="0 0 256 256"><path d="M231.87,114l-168-95.89A16,16,0,0,0,40.92,37.34L71.55,128,40.92,218.67A16,16,0,0,0,56,240a16.15,16.15,0,0,0,7.93-2.1l167.92-96.05a16,16,0,0,0,.05-27.89ZM56,224a.56.56,0,0,0,0-.12L85.74,136H144a8,8,0,0,0,0-16H85.74L56.06,32.16A.46.46,0,0,0,56,32l168,95.83Z"/></symbol>
+  <symbol id="i-sound" viewBox="0 0 256 256"><path d="M155.51,24.81a8,8,0,0,0-8.42.88L77.25,80H32A16,16,0,0,0,16,96v64a16,16,0,0,0,16,16H77.25l69.84,54.31A8,8,0,0,0,160,224V32A8,8,0,0,0,155.51,24.81ZM32,96H72v64H32ZM144,207.64,88,164.09V91.91l56-43.55Zm54-106.08a40,40,0,0,1,0,52.88,8,8,0,0,1-12-10.58,24,24,0,0,0,0-31.72,8,8,0,0,1,12-10.58ZM248,128a79.9,79.9,0,0,1-20.37,53.34,8,8,0,0,1-11.92-10.67,64,64,0,0,0,0-85.33,8,8,0,1,1,11.92-10.67A79.83,79.83,0,0,1,248,128Z"/></symbol>
+  <symbol id="i-mute" viewBox="0 0 256 256"><path d="M53.92,34.62A8,8,0,1,0,42.08,45.38L73.55,80H32A16,16,0,0,0,16,96v64a16,16,0,0,0,16,16H77.25l69.84,54.31A8,8,0,0,0,160,224V175.09l42.08,46.29a8,8,0,1,0,11.84-10.76ZM32,96H72v64H32ZM144,207.64,88,164.09V95.89l56,61.6Zm42-63.77a24,24,0,0,0,0-31.72,8,8,0,1,1,12-10.57,40,40,0,0,1,0,52.88,8,8,0,0,1-12-10.59Zm-80.16-76a8,8,0,0,1,1.4-11.23l39.85-31A8,8,0,0,1,160,32v74.83a8,8,0,0,1-16,0V48.36l-26.94,21A8,8,0,0,1,105.84,67.91ZM248,128a79.9,79.9,0,0,1-20.37,53.34,8,8,0,0,1-11.92-10.67,64,64,0,0,0,0-85.33,8,8,0,1,1,11.92-10.67A79.83,79.83,0,0,1,248,128Z"/></symbol>
+  <symbol id="i-hosts" viewBox="0 0 256 256"><path d="M244.8,150.4a8,8,0,0,1-11.2-1.6A51.6,51.6,0,0,0,192,128a8,8,0,0,1-7.37-4.89,8,8,0,0,1,0-6.22A8,8,0,0,1,192,112a24,24,0,1,0-23.24-30,8,8,0,1,1-15.5-4A40,40,0,1,1,219,117.51a67.94,67.94,0,0,1,27.43,21.68A8,8,0,0,1,244.8,150.4ZM190.92,212a8,8,0,1,1-13.84,8,57,57,0,0,0-98.16,0,8,8,0,1,1-13.84-8,72.06,72.06,0,0,1,33.74-29.92,48,48,0,1,1,58.36,0A72.06,72.06,0,0,1,190.92,212ZM128,176a32,32,0,1,0-32-32A32,32,0,0,0,128,176ZM72,120a8,8,0,0,0-8-8A24,24,0,1,1,87.24,82a8,8,0,1,0,15.5-4A40,40,0,1,0,37,117.51,67.94,67.94,0,0,0,9.6,139.19a8,8,0,1,0,12.8,9.61A51.6,51.6,0,0,1,64,128,8,8,0,0,0,72,120Z"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 256 256"><path d="M128,176a48.05,48.05,0,0,0,48-48V64a48,48,0,0,0-96,0v64A48.05,48.05,0,0,0,128,176ZM96,64a32,32,0,0,1,64,0v64a32,32,0,0,1-64,0Zm40,143.6V232a8,8,0,0,1-16,0V207.6A80.11,80.11,0,0,1,48,128a8,8,0,0,1,16,0,64,64,0,0,0,128,0,8,8,0,0,1,16,0A80.11,80.11,0,0,1,136,207.6Z"/></symbol>
+  <symbol id="i-camera" viewBox="0 0 256 256"><path d="M208,56H180.28L166.65,35.56A8,8,0,0,0,160,32H96a8,8,0,0,0-6.65,3.56L75.71,56H48A24,24,0,0,0,24,80V192a24,24,0,0,0,24,24H208a24,24,0,0,0,24-24V80A24,24,0,0,0,208,56Zm8,136a8,8,0,0,1-8,8H48a8,8,0,0,1-8-8V80a8,8,0,0,1,8-8H80a8,8,0,0,0,6.66-3.56L100.28,48h55.43l13.63,20.44A8,8,0,0,0,176,72h32a8,8,0,0,1,8,8ZM128,88a44,44,0,1,0,44,44A44.05,44.05,0,0,0,128,88Zm0,72a28,28,0,1,1,28-28A28,28,0,0,1,128,160Z"/></symbol>
+  <symbol id="i-flip" viewBox="0 0 256 256"><path d="M240,56v48a8,8,0,0,1-8,8H184a8,8,0,0,1,0-16H211.4L184.81,71.64l-.25-.24a80,80,0,1,0-1.67,114.78,8,8,0,0,1,11,11.63A95.44,95.44,0,0,1,128,224h-1.32A96,96,0,1,1,195.75,60L224,85.8V56a8,8,0,1,1,16,0Z"/></symbol>
+  <symbol id="i-play" viewBox="0 0 256 256"><path d="M240,128a15.74,15.74,0,0,1-7.6,13.51L88.32,229.65a16,16,0,0,1-16.2.3A15.86,15.86,0,0,1,64,216.13V39.87a15.86,15.86,0,0,1,8.12-13.82,16,16,0,0,1,16.2.3L232.4,114.49A15.74,15.74,0,0,1,240,128Z"/></symbol>
+</defs></svg>
+
+<div class="app idle" id="app">
+  <main class="stage" id="stage">
+    <img id="cover" alt="">
+    <video id="video" playsinline></video>
+  </main>
+
+  <section class="side" id="side">
+    <div class="head">
+      <div class="who" id="who" hidden>
+        <img id="whoImg" alt="">
+        <div><b id="whoName"></b><span><i></i><span id="whoState"></span></span></div>
+      </div>
+      <button class="pill" id="openHosts" aria-label="选择主播" title="选择主播" aria-controls="hosts" aria-expanded="false" hidden><svg><use href="#i-hosts"/></svg><span>换主播</span></button>
+      <button class="round" id="camera" aria-label="打开摄像头" aria-pressed="false" title="摄像头：让主播看到你"><svg><use href="#i-camera"/></svg></button>
+      <button class="round" id="sound" aria-label="关闭声音" title="声音" hidden><svg><use id="soundIcon" href="#i-sound"/></svg></button>
+      <button class="round" id="end" aria-label="结束对话" title="结束对话" hidden><svg><use href="#i-x"/></svg></button>
+    </div>
+
+    <div class="cam" id="cam" hidden>
+      <video id="camVideo" playsinline muted autoplay></video>
+      <div class="cam-options">
+        <label><input type="checkbox" id="observeCamera">主播主动观察</label>
+        <span id="camState">提问时主播会看到当前画面</span>
+      </div>
+      <button class="round" id="camFlip" aria-label="切换前后摄像头" title="切换前后摄像头"><svg><use href="#i-flip"/></svg></button>
+    </div>
+    <p class="cam-notice" id="camNotice" role="alert" hidden></p>
+
+    <div class="gate" id="gate" aria-live="polite">
+      <p id="gateText">正在找主播</p>
+      <button class="primary" id="start" disabled><svg><use href="#i-play"/></svg><span id="startLabel">开始聊天</span></button>
+    </div>
+
+    <div class="chat" id="chat" aria-label="聊天" hidden>
+      <ol class="messages" id="messages" aria-live="polite"></ol>
+      <div class="voice-mode">
+        <label><input id="autoVoice" type="checkbox" autocomplete="off" disabled> 自动对话</label>
+        <label>静默断句 <select id="voiceSilence">
+          <option value="500">0.5 秒</option>
+          <option value="800" selected>0.8 秒</option>
+          <option value="1000">1.0 秒</option>
+          <option value="1500">1.5 秒</option>
+        </select></label>
+        <span id="autoStatus" role="status" hidden></span>
+      </div>
+      <ul class="attached" id="attached" aria-label="要发送的附件"></ul>
+      <form class="composer" id="composer">
+        <button class="send mic" id="mic" type="button" aria-label="麦克风录音" aria-pressed="false" title="开始录音" disabled><svg><use href="#i-mic"/></svg></button>
+        <button class="send mic" id="attach" type="button" aria-label="发图片或文件" title="发图片或文件：图片可以让主播改，文件可以让主播总结、翻译、整理" disabled><svg><use href="#i-clip"/></svg></button>
+        <input id="files" type="file" multiple hidden
+          accept="image/png,image/jpeg,image/webp,.pdf,.docx,.xlsx,.pptx,.txt,.md,.csv,.tsv,.json,.html,.htm,.xml,.yaml,.yml,.log,.srt,.py,.js,.ts,.java,.go,.c,.cpp,.sql">
+        <input id="text" maxlength="200" autocomplete="off" enterkeyhint="send" aria-label="消息" placeholder="说点什么">
+        <button class="send" id="send" aria-label="发送" disabled><svg><use href="#i-send"/></svg></button>
+      </form>
+    </div>
+
+    <div class="toast" id="toast" role="status" hidden></div>
+
+    <aside class="hosts" id="hosts" aria-label="主播">
+      <header>
+        <h2>选择主播</h2>
+        <button class="round" id="closeHosts" aria-label="关闭"><svg><use href="#i-x"/></svg></button>
+      </header>
+      <ul class="host-list" id="hostList">
+        <li class="skeleton"></li><li class="skeleton"></li>
+      </ul>
+    </aside>
+  </section>
+
+  <div class="scrim" id="scrim"></div>
+</div>
+
+<script src="camera.js"></script>
+<script src="observation-player.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const CONNECT_TIMEOUT = 25000, THINK_TIMEOUT = 30000, ICE_WAIT = 3000, SWIPE = 64;
+const MAX_RECORD = 30000, MIN_SPEECH = 400;
+const PLAYBACK_COOLDOWN = 400, REPLY_WATCHDOG = 90000;
+const post = (path, body) => fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: true });
+// The host takes one viewer at a time: a session left behind would keep the next one out until it times out.
+const release = (id) => (id ? post('/api/live/end', { sessionid: id }).catch(() => {}) : Promise.resolve());
+
+let hosts = [], current = null;
+// pictures and files for the next message: {name, kind, state: 'uploading' | 'ready' | 'failed', id, url, preview, error}
+let attached = [];
+let state = 'idle';           // idle | connecting | live
+// Decide once so rotating a phone does not change the profile negotiated at connection.
+const mobileViewer = matchMedia('(pointer: coarse) and (max-width: 1024px)').matches;
+let attempt = 0;              // a newer connect or an end makes the older connect stop
+let pc = null, sse = null, sessionid = null, connectTimer = null;
+let thinkingEl = null, thinkTimer = null, hostBubble = null, pendingSources = null, toastTimer = null;
+let observationChannel = null, observationBubble = null, lastObservation = null;
+let muted = false;
+let rec = null, micOpening = null, audioRestoreTimer = null;
+let ContinuousVad, PlaybackMonitor;
+let autoVoice = null, viewerReply = null, observationReply = null, remoteSpeech = null;
+let cooldownUntil = 0, cooldownTimer = null, nextReply = 0;
+const observations = new ObservationPlayer((id, text) => {
+  if (lastObservation !== id) {
+    lastObservation = id;
+    observationBubble = addLine(current.name, text);
+  } else {
+    observationBubble.append(document.createTextNode(text));
+    $('messages').scrollTop = $('messages').scrollHeight;
+  }
+}, (playing) => {
+  if (playing) {
+    if (observationReply) observationReply.speaking = true;
+    autoVoice?.recognition?.abort();
+  } else {
+    coolDown(observations.context?.outputLatency || 0);
+  }
+  syncAutoVoice();
+});
+
+/* ── what is on screen ─────────────────────────────── */
+function setState(next) {
+  state = next;
+  $('app').classList.toggle('live', next === 'live');
+  $('app').classList.toggle('connecting', next === 'connecting');
+  $('app').classList.toggle('idle', next === 'idle');
+  const talking = next !== 'idle';
+  $('gate').hidden = talking;
+  $('chat').hidden = !talking;
+  $('end').hidden = !talking;
+  $('sound').hidden = !talking;
+  $('text').disabled = next !== 'live';
+  $('attach').disabled = next !== 'live';
+  updateMic();
+  $('whoState').textContent = next === 'live' ? '正在和你聊天' : next === 'connecting' ? '马上就来' : '在线';
+  updateSend();
+  syncObservation();
+}
+function updateSend() {
+  const uploading = attached.some((a) => a.state === 'uploading');
+  const ready = attached.some((a) => a.state === 'ready');
+  $('send').disabled = state !== 'live' || uploading || (!$('text').value.trim() && !ready);
+}
+function toast(text) {
+  const t = $('toast');
+  t.textContent = text; t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 3000);
+}
+function showGate(notice) {
+  $('gateText').textContent = notice || (current ? current.intro : '主播暂时不在，晚点再来看看');
+  $('gateText').classList.toggle('notice', !!notice);
+  $('start').disabled = !current;
+  $('startLabel').textContent = notice ? '再聊一次' : '开始聊天';
+}
+function placeholder() {
+  $('text').placeholder = rec?.startedAt != null ? '正在听…'
+    : (micOpening || rec) ? '正在打开麦克风…' : current ? `和${current.name}说点什么` : '';
+}
+function showHost(host) {
+  current = host;
+  const cover = $('cover');
+  cover.classList.add('swap');
+  setTimeout(() => { cover.src = host.cover; cover.alt = host.name; cover.classList.remove('swap'); }, cover.src ? 200 : 0);
+  $('whoImg').src = host.cover; $('whoName').textContent = host.name; $('whoName').title = host.name; $('who').hidden = false;
+  placeholder();
+  $('messages').dataset.empty = `和${host.name}打个招呼吧`;
+  document.title = `和${host.name}聊天`;
+  const url = new URL(location.href);
+  url.searchParams.set('host', host.id);
+  history.replaceState(null, '', url);
+  drawHosts();
+}
+
+/* ── hosts ─────────────────────────────────────────── */
+function drawHosts() {
+  const list = $('hostList');
+  list.replaceChildren(...hosts.map((h) => {
+    const li = document.createElement('li');
+    const b = document.createElement('button');
+    b.className = 'host';
+    if (h === current) b.setAttribute('aria-current', 'true');
+    const img = new Image(); img.src = h.cover; img.alt = ''; img.loading = 'lazy';
+    const text = document.createElement('div');
+    const name = document.createElement('b'); name.textContent = h.name;
+    if (h === current && state !== 'idle') { const on = document.createElement('em'); on.textContent = '聊天中'; name.append(on); }
+    const intro = document.createElement('span'); intro.textContent = h.intro;
+    text.append(name, intro); b.append(img, text);
+    b.onclick = () => { closeHosts(); if (h !== current || state === 'idle') { showHost(h); connect(); } };
+    li.append(b);
+    return li;
+  }));
+}
+function step(delta) {
+  const host = hosts[hosts.indexOf(current) + delta];
+  if (!host) return;
+  const talking = state !== 'idle';
+  showHost(host);
+  if (talking) connect(); else showGate();
+}
+function openHosts() { $('app').classList.add('open'); $('openHosts').setAttribute('aria-expanded', 'true'); $('hostList').querySelector('button')?.focus(); }
+function closeHosts() { $('app').classList.remove('open'); $('openHosts').setAttribute('aria-expanded', 'false'); }
+
+/* ── conversation ──────────────────────────────────── */
+function hangUp() {
+  const old = sessionid;
+  camera.observe(null);
+  clearTimeout(connectTimer);
+  stopAutoVoice();
+  observations.close();
+  clearTimeout(cooldownTimer);
+  clearTimeout(viewerReply?.timer);
+  clearTimeout(observationReply?.timer);
+  clearTimeout(remoteSpeech);
+  cooldownUntil = 0;
+  viewerReply = observationReply = remoteSpeech = null;
+  micOpening = null;
+  stopRecording(false);
+  observationChannel = null;
+  stopThinking();
+  sse?.close(); sse = null;
+  pc?.close(); pc = null;
+  sessionid = null;
+  clearAttached();
+  $('video').srcObject = null;
+  return release(old);
+}
+function end(notice) {
+  attempt++;
+  hangUp();
+  setState('idle');
+  drawHosts();
+  showGate(notice);
+}
+// Outside the LAN, picture and sound only arrive through a TURN relay: the server hands out its
+// STUN/TURN servers. A server without /api/live/ice gets the browser's defaults, as before.
+async function iceServers() {
+  try {
+    const res = await fetch('/api/live/ice');
+    const body = res.ok ? await res.json() : null;
+    return body?.data?.iceServers || [];
+  } catch {
+    return [];
+  }
+}
+function waitForIce(peer) {
+  return new Promise((resolve) => {
+    if (peer.iceGatheringState === 'complete') return resolve();
+    setTimeout(resolve, ICE_WAIT);
+    peer.addEventListener('icegatheringstatechange', () => peer.iceGatheringState === 'complete' && resolve());
+  });
+}
+async function connect() {
+  const mine = ++attempt, host = current;
+  const released = hangUp();
+  $('messages').replaceChildren(); hostBubble = null; pendingSources = null;
+  observationBubble = null; lastObservation = null;
+  setState('connecting');
+  drawHosts();
+  connectTimer = setTimeout(() => end('这次没有连上，再试一次吧'), CONNECT_TIMEOUT);
+
+  const ice = await iceServers();
+  if (mine !== attempt) return;
+  const peer = pc = new RTCPeerConnection({ iceServers: ice });
+  if ($('observeCamera').checked) observations.resume();
+  const stream = new MediaStream();
+  const video = $('video');
+  video.srcObject = stream;
+  video.muted = muted;
+  video.play().catch(() => {});  // inside the tap: lets the sound play once the tracks arrive
+  peer.addEventListener('track', (e) => {
+    if (peer !== pc) return;
+    stream.addTrack(e.track);
+    if (e.track.kind === 'audio') autoVoice?.playback.attach(e.track);
+  });
+  peer.addEventListener('connectionstatechange', () => {
+    if (peer === pc && ['failed', 'closed'].includes(peer.connectionState)) end('连接断开了，再聊一次吧');
+  });
+  try {
+    const channel = observationChannel = peer.createDataChannel('camera-observation');
+    channel.binaryType = 'arraybuffer';
+    channel.onopen = channel.onclose = () => { if (channel === observationChannel) syncObservation(); };
+    channel.onmessage = (e) => { if (channel === observationChannel) observations.receive(e.data); };
+    peer.addTransceiver('video', { direction: 'recvonly' });
+    peer.addTransceiver('audio', { direction: 'recvonly' });
+    await peer.setLocalDescription(await peer.createOffer());
+    await waitForIce(peer);
+    await released;  // the previous host's place is free before asking for this one
+    if (mine !== attempt) return peer.close();
+    const output = new URLSearchParams(location.search);
+    const answer = await post('/offer', {
+      mobile_viewer: mobileViewer,
+      aspect: output.get('aspect') || 'original', fit: output.get('fit') || 'contain',
+      sdp: peer.localDescription.sdp, type: peer.localDescription.type, avatar: host.avatar, separate_observation: true,
+    }).then((r) => r.json());
+    if (!answer.sdp) { if (mine === attempt) end(answer.busy ? '主播正在和别人聊天，稍等一会儿再来' : '这次没有连上，再试一次吧'); return; }
+    if (mine !== attempt) { release(answer.sessionid); return peer.close(); }  // moved on while it was being set up
+    await peer.setRemoteDescription({ sdp: answer.sdp, type: answer.type });
+    if (mine !== attempt) { release(answer.sessionid); return peer.close(); }
+    sessionid = answer.sessionid;
+    listen(sessionid);
+    updateMic();
+    syncObservation();
+  } catch (e) {
+    console.error('connect failed', e);
+    if (mine === attempt) end('这次没有连上，再试一次吧');
+  }
+}
+function nativeSize(w, h) {  // the picture's own pixels: the stage is never drawn larger (desktop)
+  if (!w || !h) return;
+  $('stage').style.setProperty('--stream-ratio', w + ' / ' + h);
+  $('stage').style.setProperty('--native-w', w + 'px');
+  $('stage').style.setProperty('--native-h', h + 'px');
+}
+$('cover').addEventListener('load', e => nativeSize(e.target.naturalWidth, e.target.naturalHeight));
+$('video').addEventListener('resize', e => nativeSize(e.target.videoWidth, e.target.videoHeight));
+$('video').addEventListener('loadedmetadata', () => {
+  nativeSize($('video').videoWidth, $('video').videoHeight);
+  $('video').play().catch(() => {  // the browser refused sound: play silently and let the viewer turn it on
+    setMuted(true);
+    toast('点上方的声音按钮打开声音');
+    $('video').play().catch(() => {});
+  });
+});
+$('video').addEventListener('playing', () => {
+  if (state !== 'connecting') return;
+  clearTimeout(connectTimer);
+  setState('live');
+  drawHosts();
+  if (matchMedia('(min-width: 1024px)').matches) $('text').focus();
+});
+function setMuted(on) {
+  muted = on;
+  updateOutputMute();
+  $('soundIcon').setAttribute('href', on ? '#i-mute' : '#i-sound');
+  $('sound').setAttribute('aria-label', on ? '打开声音' : '关闭声音');
+}
+function updateOutputMute() {
+  const silent = muted || !!rec;
+  $('video').muted = silent;
+  observations.setMuted(silent);
+}
+
+/* ── messages ──────────────────────────────────────── */
+function addLine(who, text, cls) {
+  const box = $('messages');
+  const li = document.createElement('li');
+  if (cls) li.className = cls;
+  const name = document.createElement('b'); name.className = 'sr'; name.textContent = who + '：';
+  li.append(name, document.createTextNode(text));
+  box.append(li);
+  box.scrollTop = box.scrollHeight;
+  return li;
+}
+// a selfie or a drawing the host sends (server/photo.py): "pending", then updated in place to "done" or "failed"
+function showPicture(e) {
+  const box = $('messages');
+  const [doing, failed] = { drawing: ['正在画', '没画成'], edit: ['正在改图', '没改成'], duo: ['正在拍合影', '合影没拍成'],
+    effect: ['正在做', '没做成'] }[e.what]
+    || ['正在拍', '没拍成'];
+  let li = [...box.querySelectorAll('li.picture')].find((x) => x.dataset.id === e.id);
+  if (!li) { li = addLine(current.name, '', 'picture'); li.dataset.id = e.id; }
+  li.className = 'picture ' + e.state;
+  const name = document.createElement('b'); name.className = 'sr'; name.textContent = current.name + '：';
+  const text = e.state === 'pending' ? `${doing}：${e.text}…`
+    : e.state === 'failed' ? `${failed}：${e.error || '再试一次吧'}` : e.text;
+  li.replaceChildren(name, document.createTextNode(text));
+  // the talk went on while it was made (half a minute): up the list it would go unseen
+  if (e.state !== 'pending' && li !== box.lastElementChild) {
+    box.append(li);
+    hostBubble = null;  // what the host says next is below it
+  }
+  if (e.state === 'done' && e.url) {
+    const img = new Image();
+    img.src = e.url; img.alt = e.text;
+    img.onclick = () => window.open(e.url, '_blank');
+    img.onload = () => { box.scrollTop = box.scrollHeight; };
+    li.append(img);
+  }
+  box.scrollTop = box.scrollHeight;
+}
+// a file job (server/work.py): "pending", then "done" with its Markdown result, or "failed"
+function showWork(e) {
+  const box = $('messages');
+  let li = [...box.querySelectorAll('li.work')].find((x) => x.dataset.id === e.id);
+  if (!li) { li = addLine(current.name, '', 'work'); li.dataset.id = e.id; }
+  li.className = 'work ' + e.state;
+  const name = document.createElement('b'); name.className = 'sr'; name.textContent = current.name + '：';
+  const files = (e.files || []).map((f) => `《${f}》`).join('');
+  if (e.state === 'pending') {
+    li.replaceChildren(name, document.createTextNode(`正在处理${files}：${e.text}…`));
+  } else if (e.state === 'failed') {
+    li.replaceChildren(name, document.createTextNode(`没做成：${e.error || '再试一次吧'}`));
+  } else {
+    const title = document.createElement('strong'); title.textContent = e.text || '处理结果';
+    const md = document.createElement('div'); md.className = 'md';
+    if (window.markdownHtml) md.innerHTML = window.markdownHtml(e.result);  // escapes everything first
+    else { md.style.whiteSpace = 'pre-wrap'; md.textContent = e.result; }
+    const actions = document.createElement('div'); actions.className = 'actions';
+    const copy = document.createElement('button'); copy.type = 'button'; copy.textContent = '复制';
+    copy.onclick = () => navigator.clipboard.writeText(e.result).then(() => toast('已复制'), () => toast('复制不了，长按文字选择'));
+    const save = document.createElement('button'); save.type = 'button'; save.textContent = '下载 .md';
+    save.onclick = () => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([e.result], { type: 'text/markdown;charset=utf-8' }));
+      a.download = `${(e.text || '处理结果').slice(0, 30).replace(/[\\/:*?"<>|\s]+/g, '_')}.md`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    };
+    actions.append(copy, save);
+    li.replaceChildren(name, title, md, actions);
+  }
+  if (e.state !== 'pending') hostBubble = null;  // what the host says about it is a new bubble
+  box.scrollTop = box.scrollHeight;
+}
+// the pictures and files a message carried: thumbnails and links
+function showFiles(li, list) {
+  const box = document.createElement('span'); box.className = 'files';
+  for (const a of list) {
+    if (a.kind === 'image') {
+      const img = new Image(); img.src = a.preview || a.url; img.alt = a.name;
+      img.onclick = () => window.open(a.url, '_blank');
+      img.onload = () => { $('messages').scrollTop = $('messages').scrollHeight; };
+      box.append(img);
+    } else {
+      const link = document.createElement('a'); link.className = 'file'; link.href = a.url; link.textContent = a.name;
+      link.title = a.name; link.target = '_blank'; link.rel = 'noopener';
+      box.append(link);
+    }
+  }
+  li.append(box);
+}
+function stopThinking() { clearTimeout(thinkTimer); thinkingEl?.remove(); thinkingEl = null; }
+function startThinking() {
+  stopThinking();
+  thinkingEl = addLine(current.name, `${current.name}正在想…`, 'thinking');
+  thinkTimer = setTimeout(() => { stopThinking(); toast(`${current.name}走神了，再说一次吧`); }, THINK_TIMEOUT);
+}
+function hostSays(text) {
+  stopThinking();
+  if (hostBubble) {  // the sentences of one reply stay in one bubble
+    hostBubble.append(document.createTextNode(text));
+    $('messages').scrollTop = $('messages').scrollHeight;
+  } else {
+    hostBubble = addLine(current.name, text);
+  }
+  if (pendingSources) { const sources = pendingSources; pendingSources = null; renderSources(sources); }
+}
+function renderSources(sources) {
+  // The links the host's web search used (llm.py sends {"status": "sources"}), under its reply.
+  let box = hostBubble.querySelector('.sources');
+  if (!box) {
+    box = document.createElement('span'); box.className = 'sources';
+    const label = document.createElement('b'); label.textContent = '来源';
+    box.append(label); hostBubble.append(box);
+  }
+  for (const [i, source] of sources.entries()) {
+    const a = document.createElement('a');
+    a.href = source.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+    a.textContent = `[${i + 1}] ${source.title || source.url}`;
+    box.append(a);
+  }
+  $('messages').scrollTop = $('messages').scrollHeight;
+}
+function showSources(sources) {
+  if (!Array.isArray(sources) || !sources.length) return;
+  if (!hostBubble) { pendingSources = sources; return; }  // the first sentence may not have started yet
+  renderSources(sources);
+}
+function listen(id) {
+  const source = sse = new EventSource('/sse?sessionid=' + encodeURIComponent(id));
+  source.onmessage = (m) => {
+    if (source !== sse) return;
+    let ev; try { ev = JSON.parse(m.data); } catch { return; }
+    playbackEvent(ev);
+    if (ev.observation_id) return;  // observation captions follow their browser audio queue
+    if (ev.status === 'start' && !ev.filler && ev.text) hostSays(ev.text);
+    else if (ev.status === 'sources') showSources(ev.sources);
+    else if (ev.status === 'chat' && ev.kind === 'photo' && ev.id) showPicture(ev);
+    else if (ev.status === 'chat' && ev.kind === 'work' && ev.id) showWork(ev);
+    else if (ev.status === 'error') { stopThinking(); toast(`${current.name}走神了，再说一次吧`); }
+  };
+}
+async function send(text, frame = camera.snapshot(), active = () => true, files = []) {
+  autoVoice?.recognition?.abort();
+  const turn = { sessionid, host: current.id, text, reply_id: beginReply() };
+  if (files.length) turn.attachments = files.map((a) => a.id);
+  hostBubble = null; pendingSources = null;
+  const mine = addLine('我', text, 'me');
+  if (files.length) showFiles(mine, files);
+  startThinking();
+  const jpeg = await frame.catch((e) => { console.error('camera snapshot failed', e); return null; });
+  if (turn.sessionid !== sessionid || !active()) {
+    finishReply(turn.reply_id, false);
+    return;
+  }
+  const r = await (jpeg ? sendWithFrame('/api/live/chat', turn, 'text', text, jpeg)
+    : post('/api/live/chat', turn)).then((x) => x.json()).catch(() => ({ code: -1 }));
+  if (turn.sessionid !== sessionid) return;
+  if (r.code !== 0) {
+    finishReply(turn.reply_id, false);
+    stopThinking();
+    toast('没有发出去，再试一次吧');
+  }
+}
+
+/* ── voice: click to record, click again to stop and send ── */
+function updateMic() {
+  const button = $('mic');
+  const recording = rec?.startedAt != null;
+  const opening = !!micOpening || (!!rec && !recording);
+  button.disabled = state !== 'live' || !!autoVoice;
+  $('autoVoice').disabled = state !== 'live' || !sessionid || !ContinuousVad;
+  button.classList.toggle('recording', recording);
+  button.setAttribute('aria-pressed', String(recording));
+  if (opening) button.setAttribute('aria-busy', 'true');
+  else button.removeAttribute('aria-busy');
+  button.title = recording ? '结束录音并发送' : opening ? '麦克风正在打开，点击取消' : '开始录音';
+  placeholder();
+}
+
+// iOS can leave the host's audio playing through the earpiece after recording.
+// Switch to playback, then reattach the same stream after returning to the default audio session.
+function audioSession(type) {
+  try { if (navigator.audioSession && navigator.audioSession.type !== type) navigator.audioSession.type = type; } catch (e) { console.error('audio session', e); }
+}
+function closeMic(stream, restoreAudio = true) {
+  stream.getTracks().forEach((t) => t.stop());
+  if (restoreAudio) restorePlayback();
+}
+function restorePlayback() {
+  if (!navigator.audioSession) return;
+  audioSession('playback');
+  clearTimeout(audioRestoreTimer);
+  const video = $('video');
+  const source = video.srcObject;
+  audioRestoreTimer = setTimeout(() => {
+    audioSession('auto');
+    if (!source || video.srcObject !== source) return;
+    video.srcObject = null;
+    video.srcObject = source;
+    video.play().catch(() => {});
+  }, 300);
+}
+async function openMic() {
+  if (state !== 'live') return;
+  if (switchToHttps()) return;
+  if (!window.isSecureContext) return toast('语音要用 https 开头的链接打开，请向主播要新链接');
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return toast('这个浏览器不支持语音，打字聊吧');
+  const opening = micOpening = { sid: sessionid };
+  updateMic();
+  clearTimeout(audioRestoreTimer);
+  audioSession('auto');
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } });
+    if (micOpening !== opening) {
+      closeMic(stream, !micOpening && !rec && !autoVoice && opening.sid === sessionid);
+      return;
+    }
+    record(stream);
+  } catch (e) {
+    if (stream) closeMic(stream);
+    if (micOpening !== opening) return;
+    console.error('microphone failed', e);
+    toast(e.name === 'NotAllowedError' ? '麦克风没有打开，请在浏览器设置里允许'
+      : e.name === 'NotFoundError' ? '没有找到可用的麦克风' : '录音没有启动，再试一次吧');
+  } finally {
+    if (micOpening === opening) {
+      micOpening = null;
+      updateMic();
+    }
+  }
+}
+function record(stream) {
+  const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'].find((t) => MediaRecorder.isTypeSupported(t));
+  const recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+  const mine = { recorder, stream, startedAt: null, sid: sessionid, send: false, timer: null };
+  const chunks = [];
+  recorder.onstart = () => {
+    if (rec !== mine) return;
+    mine.startedAt = performance.now();
+    updateMic();
+  };
+  recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+  recorder.onerror = (e) => {
+    console.error('recording failed', e.error);
+    if (rec !== mine) return;
+    stopRecording(false);
+    toast('录音中断了，再试一次吧');
+  };
+  recorder.onstop = () => {
+    if (rec === mine) {
+      stopRecording(false);
+      toast('录音中断了，再试一次吧');
+    }
+    if (mine.send && mine.sid === sessionid && state === 'live' && !autoVoice && chunks.length) {
+      upload(new Blob(chunks, { type: recorder.mimeType }), mine.sid, mine.frame);
+    }
+  };
+  recorder.start();
+  rec = mine;
+  mine.timer = setTimeout(() => stopRecording(true), MAX_RECORD);
+  updateOutputMute();  // what the speakers play must not reach the microphone
+}
+function stopRecording(send) {
+  if (!rec) return;
+  const mine = rec;
+  rec = null;
+  clearTimeout(mine.timer);
+  mine.send = send && mine.startedAt !== null && performance.now() - mine.startedAt >= MIN_SPEECH;
+  if (mine.send) mine.frame = camera.snapshot().catch((e) => { console.error('camera snapshot failed', e); return null; });
+  if (send && !mine.send) toast('太短了，再说一次吧');
+  if (mine.recorder.state !== 'inactive') mine.recorder.stop();
+  closeMic(mine.stream);
+  updateOutputMute();
+  updateMic();
+}
+function sendWithFrame(path, { sessionid, host, reply_id, attachments }, name, content, jpeg) {
+  const body = new FormData();
+  body.append(name, content);
+  body.append('frame', jpeg, 'frame.jpg');
+  const query = new URLSearchParams({ sessionid, host });
+  if (reply_id) query.set('reply_id', reply_id);
+  if (attachments?.length) query.set('attachments', attachments.join(','));
+  if (jpeg.scene) query.set('scene', jpeg.scene);  // described ahead on the server (camera.js)
+  return fetch(path + '?' + query, { method: 'POST', body });
+}
+async function upload(blob, sid, frame) {
+  startThinking();
+  const turn = { sessionid: sid, host: current.id, reply_id: beginReply() };
+  const jpeg = await frame;
+  if (sid !== sessionid) return;
+  const r = await (jpeg ? sendWithFrame('/api/live/voice', turn, 'audio', blob, jpeg)
+    : fetch('/api/live/voice?' + new URLSearchParams({ reply_id: turn.reply_id, sessionid: sid, host: turn.host }), { method: 'POST', headers: { 'Content-Type': blob.type }, body: blob }))
+    .then((x) => x.json()).catch(() => ({ code: -1 }));
+  if (sid !== sessionid) return;  // moved on to another host meanwhile
+  stopThinking();
+  if (r.code !== 0 || !r.data.text) {
+    finishReply(turn.reply_id, false);
+    return toast(r.code !== 0 ? '语音暂时用不了，打字试试吧' : '没听清，再说一次吧');
+  }
+  hostBubble = null; pendingSources = null;
+  addLine('我', r.data.text, 'me');
+  startThinking();
+}
+$('mic').addEventListener('click', () => {
+  if (micOpening) {
+    micOpening = null;
+    updateMic();
+  } else if (rec) {
+    stopRecording(rec.startedAt !== null);
+  } else {
+    openMic();
+  }
+});
+
+/* ── automatic conversation ───────────────────────── */
+function coolDown(outputLatency = 0) {
+  cooldownUntil = Math.max(cooldownUntil, performance.now() + PLAYBACK_COOLDOWN + outputLatency * 1000);
+  clearTimeout(cooldownTimer);
+  cooldownTimer = setTimeout(syncAutoVoice, cooldownUntil - performance.now() + 1);
+}
+function syncAutoVoice() {
+  const mine = autoVoice;
+  if (!mine) return;
+  const broadcasting = remoteSpeech || observations.sources.size || mine.playback.active
+    || viewerReply?.speaking || observationReply?.speaking || performance.now() < cooldownUntil;
+  const paused = broadcasting || viewerReply || observationReply || mine.recognition;
+  if (paused) mine.vad.pause(); else mine.vad.resume();
+  const text = mine.recognition ? '识别中…'
+    : broadcasting ? '主播播报中，暂停收音'
+    : viewerReply || observationReply ? '主播思考中，暂停收音'
+    : mine.vad.state === 'speaking' ? '说话中…'
+    : mine.vad.state === 'listening' ? '正在听…' : '正在打开麦克风…';
+  if ($('autoStatus').textContent !== text) $('autoStatus').textContent = text;
+}
+function beginReply() {
+  clearTimeout(viewerReply?.timer);
+  clearTimeout(remoteSpeech);
+  remoteSpeech = null;
+  const id = String(++nextReply);
+  viewerReply = { id, speaking: false, timer: setTimeout(() => finishReply(id), REPLY_WATCHDOG) };
+  syncAutoVoice();
+  return id;
+}
+function finishReply(id, cooldown = true) {
+  if (viewerReply?.id !== id) return;
+  clearTimeout(viewerReply.timer);
+  viewerReply = null;
+  if (cooldown) coolDown();
+  syncAutoVoice();
+}
+function finishObservation(id) {
+  if (observationReply?.id !== id) return;
+  clearTimeout(observationReply.timer);
+  observationReply = null;
+  coolDown();
+  syncAutoVoice();
+}
+function playbackEvent(event) {
+  const { status, reply_id, observation_id, observation_epoch } = event;
+  if (observation_id) {
+    if (observation_epoch !== observations.epoch) return;
+    if (status === 'observation_thinking') {
+      clearTimeout(observationReply?.timer);
+      observationReply = {
+        id: observation_id, epoch: observation_epoch, speaking: false,
+        timer: setTimeout(() => finishObservation(observation_id), REPLY_WATCHDOG),
+      };
+      autoVoice?.recognition?.abort();
+    } else if (status === 'reply_done' || status === 'observation_cancelled') {
+      finishObservation(observation_id);
+    }
+  } else if (status === 'reply_done' && reply_id) {
+    finishReply(reply_id);
+  } else if (status === 'start') {
+    autoVoice?.recognition?.abort();
+    if (viewerReply && (reply_id === viewerReply.id || event.filler)) {
+      viewerReply.speaking = true;
+    } else if (!reply_id) {
+      clearTimeout(remoteSpeech);
+      remoteSpeech = setTimeout(() => {
+        remoteSpeech = null;
+        coolDown();
+        syncAutoVoice();
+      }, REPLY_WATCHDOG);
+    }
+  } else if (status === 'end' && !reply_id) {
+    clearTimeout(remoteSpeech);
+    remoteSpeech = null;
+    coolDown();
+  }
+  syncAutoVoice();
+}
+function stopAutoVoice() {
+  const mine = autoVoice;
+  autoVoice = null;
+  $('autoVoice').checked = false;
+  $('autoStatus').hidden = true;
+  if (!mine) return;
+  mine.recognition?.abort();
+  mine.vad.stop().catch((e) => console.error('continuous mic cleanup failed', e));
+  mine.playback.stop().catch((e) => console.error('playback monitor cleanup failed', e));
+  restorePlayback();
+  updateMic();
+}
+function autoVoiceError(mine, error) {
+  if (mine !== autoVoice) return;
+  console.error('automatic conversation failed', error);
+  stopAutoVoice();
+  toast(error.name === 'NotAllowedError' ? '麦克风没有打开，请在浏览器设置里允许'
+    : '自动对话没有启动，可以点按录音或打字');
+}
+function startAutoVoice() {
+  if (state !== 'live' || !sessionid || !ContinuousVad || autoVoice) return;
+  if (switchToHttps()) return;
+  micOpening = null;
+  stopRecording(false);
+  clearTimeout(audioRestoreTimer);
+  audioSession('auto');
+  const mine = { sid: sessionid, recognition: null };
+  try {
+    mine.playback = new PlaybackMonitor((active, latency) => {
+      if (mine !== autoVoice) return;
+      if (active) mine.recognition?.abort();
+      else coolDown(latency);
+      syncAutoVoice();
+    });
+  } catch (error) {
+    console.error('playback monitor failed', error);
+    $('autoVoice').checked = false;
+    toast('浏览器不支持自动对话，可以点按录音或打字');
+    return;
+  }
+  mine.vad = new ContinuousVad({
+    silenceMs: Number($('voiceSilence').value),
+    onClip: ({ blob, preRollMs, speechMs, durationMs }) => {
+      mine.lastClip = { preRollMs, speechMs, durationMs };
+      transcribeAutoVoice(mine, blob);
+    },
+    onState: syncAutoVoice,
+    onError: (error) => autoVoiceError(mine, error),
+  });
+  autoVoice = mine;
+  $('autoStatus').hidden = false;
+  updateMic();
+  const track = $('video').srcObject?.getAudioTracks()[0];
+  if (track) mine.playback.attach(track);
+  mine.playback.start().catch((error) => autoVoiceError(mine, error));
+  syncAutoVoice();
+  mine.vad.start().catch((error) => autoVoiceError(mine, error));
+}
+async function transcribeAutoVoice(mine, blob) {
+  const active = () => mine === autoVoice && mine.sid === sessionid && state === 'live';
+  if (!active() || mine.recognition || viewerReply || observationReply || remoteSpeech || observations.sources.size
+      || mine.playback.sample() || performance.now() < cooldownUntil) return;
+  const controller = mine.recognition = new AbortController();
+  syncAutoVoice();
+  const frame = camera.snapshot().catch((error) => {
+    console.error('camera snapshot failed', error);
+    return null;
+  });
+  const query = new URLSearchParams({ sessionid, host: current.id, transcribe_only: '1' });
+  try {
+    const result = await fetch('/api/live/voice?' + query, {
+      method: 'POST', headers: { 'Content-Type': blob.type }, body: blob, signal: controller.signal,
+    }).then((response) => response.json());
+    if (!active() || controller.signal.aborted) return;
+    if (result.code !== 0) return toast('语音暂时用不了，打字试试吧');
+    const text = result.data?.text?.trim();
+    if (text && /[\p{L}\p{N}]/u.test(text)) {
+      const jpeg = await frame;
+      if (!active() || controller.signal.aborted) return;
+      mine.recognition = null;
+      await send(text, Promise.resolve(jpeg), active);
+    }
+  } catch (error) {
+    if (active() && !controller.signal.aborted) {
+      console.error('transcription failed', error);
+      toast('语音暂时用不了，打字试试吧');
+    }
+  } finally {
+    if (mine.recognition === controller) mine.recognition = null;
+    syncAutoVoice();
+  }
+}
+$('autoVoice').onchange = () => {
+  if ($('autoVoice').checked) startAutoVoice();
+  else stopAutoVoice();
+};
+$('voiceSilence').onchange = () => autoVoice?.vad.setSilenceMs(Number($('voiceSilence').value));
+
+/* ── camera (camera.js): on and off, front and back; a refusal is said in the panel until it is dealt with ── */
+const camera = new Camera($('camVideo'), {
+  mobile: mobileViewer,
+  deferSample: () => mobileViewer && (viewerReply || observationReply || remoteSpeech
+    || observations.sources.size || autoVoice?.playback.active),
+  onNotice(text) { $('camNotice').textContent = text; $('camNotice').hidden = !text; },
+  onChange(on, facing) {
+    $('cam').hidden = !on;
+    $('cam').classList.toggle('mirror', facing !== 'environment');
+    $('camera').classList.toggle('on', on);
+    $('camera').setAttribute('aria-pressed', String(on));
+    $('camera').setAttribute('aria-label', on ? '关闭摄像头' : '打开摄像头');
+    syncObservation();
+  },
+});
+function syncObservation() {
+  const enabled = $('observeCamera').checked;
+  const ready = observations.context && observationChannel?.readyState === 'open';
+  const live = state === 'live' && sessionid ? { sessionid, host: current.id } : null;
+  // A phone can send a fresh snapshot with a question without continuously scanning the preview.
+  camera.watch(mobileViewer && !enabled ? null : live);
+  camera.observe(enabled && ready && live ? live : null);
+  observations.setEpoch(camera.observation?.epoch ?? null);
+  if (observationReply && observationReply.epoch !== observations.epoch) {
+    clearTimeout(observationReply.timer);
+    observationReply = null;
+    syncAutoVoice();
+  }
+  $('camState').textContent = enabled ? `每 ${camera.every / 1000} 秒检查画面` : '提问时主播会看到当前画面';
+}
+$('observeCamera').onchange = () => {
+  if ($('observeCamera').checked) observations.resume();
+  syncObservation();
+};
+let cameraBusy = false, httpsPort = 0;
+function httpsRoomUrl() {
+  if (window.isSecureContext || !httpsPort || location.protocol !== 'http:') return '';
+  return `https://${location.hostname}:${httpsPort}${location.pathname}${location.search}${location.hash}`;
+}
+function switchToHttps() {
+  const url = httpsRoomUrl();
+  if (!url) return false;
+  location.href = url;
+  return true;
+}
+$('camera').onclick = async () => {
+  if (cameraBusy) return;
+  if (camera.on()) return camera.stop();
+  const url = httpsRoomUrl();
+  if (url) {
+    const link = document.createElement('a');
+    link.href = url;
+    link.textContent = '打开 HTTPS 直播间';
+    const notice = $('camNotice');
+    notice.replaceChildren('当前 HTTP 页面无法使用摄像头。请', link, '，再点一次摄像头并允许访问。');
+    notice.hidden = false;
+    return;
+  }
+  cameraBusy = true;
+  try { await camera.start(); } finally { cameraBusy = false; }
+};
+$('camFlip').onclick = async () => {
+  if (cameraBusy) return;
+  cameraBusy = true;
+  try { await camera.flip(); } finally { cameraBusy = false; }
+};
+addEventListener('pagehide', () => camera.stop());
+
+/* ── controls ──────────────────────────────────────── */
+$('start').onclick = () => { if (current) connect(); };
+$('end').onclick = () => end(`和${current.name}的对话结束了`);
+$('sound').onclick = () => {
+  setMuted(!muted);
+  if (!muted) {
+    $('video').play().catch(() => {});
+    if ($('observeCamera').checked) observations.resume();
+  }
+};
+$('openHosts').onclick = openHosts;
+$('closeHosts').onclick = closeHosts;
+$('scrim').onclick = closeHosts;
+$('text').oninput = updateSend;
+$('composer').onsubmit = (e) => {
+  e.preventDefault();
+  const text = $('text').value.trim();
+  const files = attached.filter((a) => a.state === 'ready');
+  if ((!text && !files.length) || state !== 'live' || attached.some((a) => a.state === 'uploading')) return;
+  $('text').value = '';
+  attached = [];  // the previews now belong to the message
+  renderAttached();
+  send(text, undefined, undefined, files);
+};
+
+/* ── attachments: pictures and files for the next message (server/attachments.py) ── */
+const ATTACH_MAX = 4;
+function clearAttached() {
+  for (const a of attached) if (a.preview) URL.revokeObjectURL(a.preview);
+  attached = [];
+  renderAttached();
+}
+function renderAttached() {
+  const items = attached.map((a) => {
+    const li = document.createElement('li'); li.className = a.state;
+    if (a.preview) { const img = new Image(); img.src = a.preview; img.alt = ''; li.append(img); }
+    const name = document.createElement('span'); name.textContent = a.name; name.title = a.name;
+    const note = document.createElement('small');
+    note.textContent = a.state === 'uploading' ? '上传中' : a.state === 'failed' ? a.error
+      : a.kind === 'file' ? `${a.pages ? a.pages + ' 页，' : ''}${a.chars >= 10000 ? (a.chars / 10000).toFixed(1) + ' 万字' : a.chars + ' 字'}` : '';
+    const remove = document.createElement('button'); remove.type = 'button'; remove.setAttribute('aria-label', '移除 ' + a.name);
+    remove.innerHTML = '<svg><use href="#i-x"/></svg>';
+    remove.onclick = () => { attached = attached.filter((x) => x !== a); if (a.preview) URL.revokeObjectURL(a.preview); renderAttached(); };
+    li.append(name, note, remove);
+    return li;
+  });
+  $('attached').replaceChildren(...items);
+  updateSend();
+}
+async function attachFiles(list) {
+  if (state !== 'live' || !sessionid) { toast('开始聊天后才能发文件'); return; }
+  const sid = sessionid;
+  for (const file of list) {
+    if (attached.length >= ATTACH_MAX) { toast(`一次最多发 ${ATTACH_MAX} 个`); break; }
+    const name = file.name || 'image.png';
+    const item = { name, kind: file.type.startsWith('image/') ? 'image' : 'file', state: 'uploading',
+      preview: file.type.startsWith('image/') ? URL.createObjectURL(file) : null };
+    attached.push(item);
+    renderAttached();
+    const body = new FormData(); body.append('file', file, name);
+    const r = await fetch('/api/live/attach?' + new URLSearchParams({ sessionid: sid, host: current.id }), { method: 'POST', body })
+      .then((x) => x.json()).catch(() => ({ code: -1, msg: '上传失败，再试一次吧' }));
+    if (!attached.includes(item)) continue;  // removed, or the chat ended, while it went up
+    Object.assign(item, r.code === 0 ? { ...r.data, state: 'ready' } : { state: 'failed', error: r.msg || '上传失败' });
+    renderAttached();
+  }
+}
+$('attach').onclick = () => $('files').click();
+$('files').onchange = () => { attachFiles([...$('files').files]); $('files').value = ''; };
+$('text').addEventListener('paste', (e) => {
+  const files = [...(e.clipboardData?.files || [])];
+  if (files.length) { e.preventDefault(); attachFiles(files); }
+});
+$('chat').addEventListener('dragover', (e) => {
+  if (state !== 'live' || ![...e.dataTransfer.types].includes('Files')) return;
+  e.preventDefault(); $('chat').classList.add('dropping');
+});
+$('chat').addEventListener('dragleave', (e) => { if (!$('chat').contains(e.relatedTarget)) $('chat').classList.remove('dropping'); });
+$('chat').addEventListener('drop', (e) => {
+  $('chat').classList.remove('dropping');
+  if (!e.dataTransfer.files.length) return;
+  e.preventDefault(); attachFiles([...e.dataTransfer.files]);
+});
+addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeHosts();
+  if (e.target === $('text')) return;
+  if (e.key === 'ArrowUp') step(-1);
+  if (e.key === 'ArrowDown') step(1);
+});
+let touchY = null;
+$('stage').addEventListener('touchstart', (e) => { touchY = e.touches[0].clientY; }, { passive: true });
+$('stage').addEventListener('touchend', (e) => {
+  if (touchY === null) return;
+  const dy = e.changedTouches[0].clientY - touchY;
+  touchY = null;
+  if (Math.abs(dy) >= SWIPE) step(dy < 0 ? 1 : -1);
+}, { passive: true });
+addEventListener('pagehide', hangUp);
+
+/* ── start ─────────────────────────────────────────── */
+async function init() {
+  try {
+    const r = await fetch('/api/live/hosts').then((x) => x.json());
+    hosts = r.data.hosts;
+    httpsPort = Number(r.data.https_port) || 0;
+  } catch (e) {
+    console.error('hosts failed', e);
+    $('gateText').textContent = '页面没有加载成功，请刷新再试一次';
+    $('hostList').innerHTML = '<li class="empty">暂时看不到主播</li>';
+    return;
+  }
+  if (!hosts.length) {
+    showGate();
+    $('hostList').innerHTML = '<li class="empty">主播还没准备好，晚点再来看看</li>';
+    return;
+  }
+  const wanted = new URLSearchParams(location.search).get('host');
+  showHost(hosts.find((h) => h.id === wanted) || hosts[0]);
+  setState('idle');
+  showGate();
+  $('openHosts').hidden = hosts.length < 2;
+}
+init();
+</script>
+<script type="module">
+import { ContinuousVad as Vad } from './continuous-vad.mjs';
+import { PlaybackMonitor as Monitor } from './playback-monitor.mjs';
+ContinuousVad = Vad;
+PlaybackMonitor = Monitor;
+updateMic();
+</script>
+<script type="module">
+// on its own: the camera's scene watching must not wait on, or fail with, the voice modules above
+import * as SceneChange from './scene-change.mjs';
+window.SceneChange = SceneChange;  // camera.js
+syncObservation();
+</script>
+<script type="module">
+import { markdownHtml } from './markdown.mjs';
+window.markdownHtml = markdownHtml;  // showWork: the results of file work
+</script>
+</body>
+</html>

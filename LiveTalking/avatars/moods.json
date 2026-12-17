@@ -1,0 +1,294 @@
+{
+  "_doc": "Playback labels, selection weights, fallback order and voice direction.",
+  "moods": {
+    "neutral": {
+      "label": "平静",
+      "kind": "idle",
+      "weight": 3,
+      "color": "#8b948a",
+      "describe": "平静：普通的陈述、介绍信息、日常聊天",
+      "fallback": []
+    },
+    "daze": {
+      "label": "发呆",
+      "kind": "idle",
+      "weight": 1,
+      "color": "#7fa7c9",
+      "describe": "发呆：走神、放空、无所事事",
+      "fallback": []
+    },
+    "happy": {
+      "label": "开心",
+      "kind": "speech",
+      "color": "#c6f432",
+      "describe": "开心：愉快、满意、推荐好东西时的高兴",
+      "voice": "开心地，语气轻快，带着笑意",
+      "fallback": [
+        "very_happy",
+        "excited"
+      ]
+    },
+    "very_happy": {
+      "label": "非常开心",
+      "kind": "speech",
+      "color": "#ffd23f",
+      "describe": "非常开心：庆祝成功、意外惊喜等强烈喜悦",
+      "voice": "非常兴奋，语调高昂，语速稍快",
+      "fallback": [
+        "happy",
+        "excited"
+      ]
+    },
+    "pout": {
+      "label": "假装生气",
+      "kind": "speech",
+      "color": "#ff6b5b",
+      "describe": "假装生气：善意调侃、玩笑式嗔怪",
+      "voice": "假装生气地嗔怪，语气娇嗔",
+      "fallback": [
+        "serious"
+      ]
+    },
+    "cute": {
+      "label": "撒娇",
+      "kind": "speech",
+      "color": "#ff8fd0",
+      "describe": "撒娇：亲昵地请求或卖萌",
+      "voice": "撒娇地，声音软糯，尾音拖长",
+      "fallback": [
+        "happy",
+        "very_happy",
+        "excited"
+      ]
+    },
+    "greet": {
+      "label": "打招呼",
+      "kind": "speech",
+      "color": "#5ce1e6",
+      "describe": "打招呼：欢迎观众进直播间、问好、道别",
+      "voice": "热情地打招呼，语气亲切明亮",
+      "fallback": [
+        "happy",
+        "very_happy"
+      ]
+    },
+    "thanks": {
+      "label": "感谢",
+      "kind": "speech",
+      "color": "#ffa94d",
+      "describe": "感谢：感谢礼物、关注、点赞、下单",
+      "voice": "真诚地道谢，语气温暖",
+      "fallback": [
+        "happy",
+        "cute"
+      ]
+    },
+    "surprised": {
+      "label": "惊讶",
+      "kind": "speech",
+      "color": "#b197fc",
+      "describe": "惊讶：意外、不敢相信、发现惊喜",
+      "voice": "惊讶地，语调上扬",
+      "fallback": [
+        "very_happy",
+        "happy"
+      ]
+    },
+    "serious": {
+      "label": "认真",
+      "kind": "speech",
+      "color": "#74c0fc",
+      "describe": "认真：讲解产品细节、说明规则、提醒注意事项",
+      "voice": "认真地讲解，语速平稳，吐字清晰",
+      "fallback": []
+    },
+    "shy": {
+      "label": "害羞",
+      "kind": "speech",
+      "color": "#f783ac",
+      "describe": "害羞：被夸奖、不好意思、难为情",
+      "voice": "害羞地，声音轻柔，略带迟疑",
+      "fallback": [
+        "cute",
+        "happy"
+      ]
+    },
+    "sad": {
+      "label": "委屈",
+      "kind": "speech",
+      "color": "#868e96",
+      "describe": "委屈：难过、失落、可怜巴巴",
+      "voice": "委屈地，声音低落，语速放慢",
+      "fallback": [
+        "pout"
+      ]
+    },
+    "think": {
+      "label": "思考",
+      "kind": "speech",
+      "color": "#94d82d",
+      "describe": "思考：考虑、犹豫、回答问题前想一想",
+      "voice": "边想边说，语速稍慢，带点犹豫",
+      "fallback": [
+        "thinking",
+        "serious"
+      ]
+    },
+    "excited": {
+      "label": "兴奋",
+      "kind": "speech",
+      "legacy": true,
+      "color": "#ffd23f",
+      "describe": "兴奋：激动、宣布好消息",
+      "voice": "非常兴奋，语调高昂，语速稍快",
+      "fallback": [
+        "very_happy",
+        "happy"
+      ]
+    },
+    "thinking": {
+      "label": "沉思",
+      "kind": "speech",
+      "legacy": true,
+      "color": "#94d82d",
+      "describe": "沉思：考虑、犹豫、想一想",
+      "voice": "边想边说，语速稍慢，带点犹豫",
+      "fallback": [
+        "think",
+        "serious"
+      ]
+    },
+    "heart": {
+      "label": "比心",
+      "kind": "action",
+      "color": "#ff7aa2",
+      "describe": "比心：对观众比心、表达喜爱",
+      "fallback": []
+    },
+    "wave": {
+      "label": "挥手",
+      "kind": "action",
+      "color": "#7dd3fc",
+      "describe": "挥手：向观众挥手",
+      "fallback": []
+    },
+    "thumbs_up": {
+      "label": "点赞",
+      "kind": "action",
+      "color": "#a3e635",
+      "describe": "点赞：竖起大拇指称赞",
+      "fallback": []
+    },
+    "clap": {
+      "label": "鼓掌",
+      "kind": "action",
+      "color": "#fbbf24",
+      "describe": "鼓掌：鼓掌叫好",
+      "fallback": []
+    },
+    "palms_together": {
+      "label": "合十",
+      "kind": "action",
+      "color": "#c4b5fd",
+      "describe": "合十：双手合十道谢或拜托",
+      "fallback": []
+    },
+    "shrug": {
+      "label": "摊手",
+      "kind": "action",
+      "color": "#94a3b8",
+      "describe": "摊手：摊手耸肩表示无奈",
+      "fallback": []
+    },
+    "hands_on_hips": {
+      "label": "叉腰",
+      "kind": "action",
+      "color": "#fb7185",
+      "describe": "叉腰：双手叉腰，神气或假装不满",
+      "fallback": []
+    },
+    "surrender": {
+      "label": "投降",
+      "kind": "action",
+      "color": "#67e8f9",
+      "describe": "投降：举手投降，认输讨饶",
+      "fallback": []
+    },
+    "peace": {
+      "label": "比耶",
+      "kind": "action",
+      "color": "#f0abfc",
+      "describe": "比耶：比出胜利手势",
+      "fallback": []
+    },
+    "cheer": {
+      "label": "加油",
+      "kind": "action",
+      "color": "#fdba74",
+      "describe": "加油：握拳给观众打气",
+      "fallback": []
+    },
+    "nod": {
+      "label": "点头",
+      "kind": "action",
+      "color": "#86efac",
+      "describe": "点头：表示同意或确认",
+      "fallback": []
+    },
+    "shake_head": {
+      "label": "摇头",
+      "kind": "action",
+      "color": "#cbd5e1",
+      "describe": "摇头：轻轻摇头表示不同意",
+      "fallback": []
+    },
+    "wink": {
+      "label": "眨眼",
+      "kind": "action",
+      "color": "#f9a8d4",
+      "describe": "眨眼：俏皮地眨一只眼",
+      "fallback": []
+    },
+    "stretch": {
+      "label": "伸懒腰",
+      "kind": "action",
+      "color": "#93c5fd",
+      "describe": "伸懒腰：伸个懒腰放松一下",
+      "fallback": []
+    },
+    "sway": {
+      "label": "摇摆",
+      "kind": "action",
+      "color": "#d9f99d",
+      "describe": "摇摆：跟着节奏左右摇摆",
+      "fallback": []
+    },
+    "listen": {
+      "label": "倾听",
+      "kind": "idle",
+      "weight": 1,
+      "color": "#6abdb5",
+      "describe": "倾听：安静地等对方讲完，保持关注",
+      "fallback": [
+        "neutral"
+      ]
+    },
+    "comfort": {
+      "label": "安慰",
+      "kind": "speech",
+      "color": "#c5adef",
+      "describe": "安慰：回应对方的失落、紧张或疲惫，语气体贴",
+      "voice": "轻声安抚，语速稍慢，停顿自然",
+      "fallback": [
+        "neutral"
+      ]
+    },
+    "present": {
+      "label": "展示",
+      "kind": "action",
+      "color": "#61cdea",
+      "describe": "展示：介绍商品、讲解图表或引导观众看向一侧",
+      "fallback": []
+    }
+  }
+}

@@ -1,0 +1,6 @@
+fastapi[standard]
+uvicorn[standard]
+torch>=2.5.0
+torchaudio>=2.5.0
+funasr
+requests

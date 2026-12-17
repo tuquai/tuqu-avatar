@@ -1,0 +1,37 @@
+# Rust build output
+/target/
+
+# Local isolated test instance (deployed binary + runtime data, see docs)
+/.test-instance/
+/.smoke-instance/
+
+# Runtime pi role directories
+/data/pi/
+
+# Python test fixture bytecode
+__pycache__/
+*.py[cod]
+
+# Project-local Pi CLI install (scripts/install-pi.sh)
+/tools/pi/node_modules/
+
+# Runtime data, credentials, Python environments and model weights
+.env
+.env.*
+*.key
+*.pem
+/services/voxcpm/saved_voices/
+/imports/
+/data/
+/motion/
+/LiveTalking/data/
+/.venv/
+/.ditto/
+/services/*/.venv/
+/config.env
+/config.env.bak*
+/integrations.json
+/integrations.json.*
+livetalking.log
+/LiveTalking/models/rife/*.pth
+/services/rehearsal/node_modules/

@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>图趣千颜 · OBS</title>
+<!-- OBS Browser Source: auto-connects over WebRTC and shows only the avatar.
+     Query: ?avatar=<avatar_id>  &debug=1 shows the session id.
+     The page nav (nav.js) floats on top in a normal browser; OBS and ?clean=1 never show it. -->
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+  video { width: 100%; height: 100%; object-fit: contain; }
+  #sid { position: fixed; left: 8px; bottom: 8px; font: 14px monospace; color: #fff; background: #0008; padding: 2px 6px; display: none; }
+  #ai { position: fixed; top: 12%; left: 5%; color: white; font: 500 3vw sans-serif; background: #111a; padding: .25em .6em; border-radius: 1em; }
+  body.paired { background: #090f1b; }
+  body.paired #sid { inset: 46% 0 auto; text-align: center; font-size: 4vw; background: none; }
+</style>
+</head>
+<body>
+<script src="/nav.js" data-overlay></script>
+<video id="video" autoplay playsinline></video>
+<div id="sid"></div>
+<div id="ai" hidden>AI 数字人</div>
+<script>
+const params = new URLSearchParams(location.search);
+const sidBox = document.getElementById('sid');
+const pair = params.get('pair');
+const clean = params.has('clean') || !!window.obsstudio || !!pair;
+const debug = !clean && params.has('debug');
+if (pair) {
+  document.body.classList.add('paired');
+  document.getElementById('ai').hidden = false;
+  sidBox.textContent = '主播准备中';
+  sidBox.style.display = 'block';
+}
+if (debug) sidBox.style.display = 'block';
+let closeConnection;
+let retryTimer;
+let pageActive = true;
+
+async function connect() {
+  const pc = new RTCPeerConnection({ sdpSemantics: 'unified-plan' });
+  let sessionid;
+  const close = () => {
+    if (closeConnection === close) closeConnection = null;
+    pc.close();
+    if (!sessionid) return;
+    fetch('/api/live/end', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionid }), keepalive: true,
+    }).catch(() => {});
+    sessionid = null;
+  };
+  closeConnection = close;
+
+  try {
+    const stream = new MediaStream();
+    document.getElementById('video').srcObject = stream;
+    pc.addEventListener('track', (evt) => stream.addTrack(evt.track));
+    pc.addTransceiver('video', { direction: 'recvonly' });
+    pc.addTransceiver('audio', { direction: 'recvonly' });
+    await pc.setLocalDescription(await pc.createOffer());
+    await new Promise((resolve) => {
+      if (pc.iceGatheringState === 'complete') return resolve();
+      const timer = setTimeout(resolve, 5000);
+      pc.addEventListener('icegatheringstatechange', () => {
+        if (pc.iceGatheringState !== 'complete') return;
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+    if (closeConnection !== close) return;
+    const body = { sdp: pc.localDescription.sdp, type: pc.localDescription.type };
+    for (const key of ['aspect', 'fit']) if (params.has(key)) body[key] = params.get(key);
+    if (params.get('avatar')) body.avatar = params.get('avatar');
+    if (pair) body.obs_pair = pair;
+    const res = await fetch(pair ? '/api/console/obs/offer' : '/offer', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    const answer = await res.json().catch(() => null);
+    sessionid = answer?.sessionid;
+    if (closeConnection !== close) return close();
+    if (!res.ok || answer?.type !== 'answer' || !answer.sdp) {
+      throw new Error(answer?.msg || `主播服务未返回有效的连接应答（HTTP ${res.status}）`);
+    }
+    const onConnectionState = () => {
+      if (closeConnection !== close) return;
+      if (['failed', 'closed', 'disconnected'].includes(pc.connectionState)) {
+        close();
+        retry('连接已断开，正在重试', 3000);
+      }
+    };
+    pc.addEventListener('connectionstatechange', onConnectionState);
+    await pc.setRemoteDescription({ sdp: answer.sdp, type: answer.type });
+    if (closeConnection !== close) return;
+    sidBox.textContent = debug ? 'session ' + sessionid : '';
+    sidBox.style.display = debug ? 'block' : 'none';
+  } catch (error) {
+    if (closeConnection !== close) return;
+    close();
+    throw error;
+  }
+}
+
+function retry(message, delay) {
+  sidBox.style.display = 'block';
+  sidBox.textContent = clean ? '主播正在重连…' : message;
+  retryTimer = setTimeout(start, delay);
+}
+
+function start() {
+  connect().catch((error) => {
+    if (pageActive) retry('连接失败：' + error.message, 5000);
+  });
+}
+
+addEventListener('pagehide', () => {
+  pageActive = false;
+  clearTimeout(retryTimer);
+  closeConnection?.();
+});
+addEventListener('pageshow', (event) => {
+  if (!event.persisted) return;
+  pageActive = true;
+  start();
+});
+start();
+</script>
+</body>
+</html>

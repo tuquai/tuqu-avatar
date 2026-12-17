@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图趣千颜 · 角色扮演</title>
+<meta name="description" content="从影视、文学作品里挑一个角色和故事里的一个时刻，让大模型写出这个角色的档案；预览页里任何形象都能扮演它。">
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #131209;
+  --panel: #181818;
+  --panel-2: #1F1F1F;
+  --line: #272727;
+  --line-hi: #313131;
+  --ink: #e7ebe3;
+  --dim: #8b948a;
+  --faint: #6b736c;
+  --signal: #c6f432;
+  --signal-ink: #10140a;
+  --bad: #ff8a80;
+  --ok: #4ade80;
+  --body: "Noto Sans SC", "PingFang SC", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+  --ease: cubic-bezier(0.32, 0.72, 0, 1);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--body); font-size: 14px; line-height: 20px; }
+button, input, textarea { font: inherit; color: inherit; }
+a { color: var(--signal); }
+.skip { position: absolute; left: -999px; top: 8px; }
+.skip:focus { left: 16px; background: var(--panel); padding: 8px 12px; border-radius: 4px; }
+
+header { display: flex; align-items: center; gap: 16px; padding: 16px 24px; border: 1px solid var(--line); border-width: 0 0 1px; background: var(--panel); }
+header h1 { margin: 0; font-size: 16px; line-height: 24px; font-weight: 700; }
+
+main { max-width: 880px; margin: 0 auto; padding: 24px 16px 64px; display: flex; flex-direction: column; gap: 24px; }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 24px; }
+@media (max-width: 640px) { section { padding: 16px; } }
+h2 { margin: 0 0 4px; font-size: 16px; line-height: 24px; font-weight: 700; text-wrap: balance; }
+h3 { margin: 0; font-size: 14px; line-height: 20px; font-weight: 700; }
+.lead { margin: 0 0 16px; color: var(--dim); text-wrap: pretty; }
+.hint { color: var(--faint); font-size: 12px; line-height: 16px; text-wrap: pretty; }
+.hint.bad { color: var(--bad); }
+.hint.good { color: var(--ok); }
+.hint.busy { color: var(--signal); }
+
+.grid { display: grid; grid-template-columns: 120px 1fr; gap: 12px 16px; align-items: start; }
+@media (max-width: 640px) { .grid { grid-template-columns: 1fr; gap: 8px; } }
+.grid > label { color: var(--dim); padding-top: 8px; }
+@media (max-width: 640px) { .grid > label { padding-top: 0; } }
+.sub { grid-column: 2; margin-top: -8px; }
+@media (max-width: 640px) { .sub { grid-column: 1; } }
+
+input, textarea {
+  width: 100%; background: var(--panel-2); border: 1px solid var(--line-hi); border-radius: 4px; padding: 8px 12px;
+  outline: none; transition: border-color 400ms var(--ease);
+}
+textarea { resize: vertical; min-height: 80px; }
+input.mono { font-family: var(--mono); font-size: 12px; }
+input:focus-visible, textarea:focus-visible, button:focus-visible { border-color: var(--signal); box-shadow: 0 0 0 2px #c6f43255; }
+button {
+  background: var(--panel-2); border: 1px solid var(--line-hi); border-radius: 4px; padding: 8px 12px;
+  cursor: pointer; font-weight: 500; white-space: nowrap; transition: all 400ms var(--ease);
+}
+button:hover { border-color: var(--dim); }
+button:active { transform: scale(0.98); }
+button:disabled { opacity: .4; cursor: not-allowed; }
+button.primary { background: var(--signal); border-color: var(--signal); color: var(--signal-ink); font-size: 16px; line-height: 24px; font-weight: 700; }
+.check { display: flex; gap: 8px; align-items: center; color: var(--dim); }
+.check input { width: auto; }
+.actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 16px; }
+
+.list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.card { text-align: left; white-space: normal; display: flex; flex-direction: column; gap: 4px; padding: 12px; }
+.card[aria-pressed="true"] { border-color: var(--signal); background: #c6f4320d; }
+.card .meta { color: var(--dim); font-size: 12px; line-height: 16px; }
+.empty { border: 1px solid var(--line-hi); border-radius: 4px; padding: 24px; color: var(--dim); text-wrap: pretty; }
+.skeleton { height: 64px; border-radius: 4px; background: var(--panel-2); }
+
+.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; margin: 16px 0; }
+.fact { border: 1px solid var(--line-hi); border-radius: 4px; padding: 8px 12px; }
+.fact b { display: block; font-family: var(--mono); font-size: 18px; line-height: 28px; font-weight: 600; }
+.fact span { color: var(--dim); font-size: 12px; line-height: 16px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 16px; padding: 0; list-style: none; }
+.chips li { background: var(--panel-2); border: 1px solid var(--line-hi); border-radius: 4px; padding: 4px 8px; }
+details { border: 1px solid var(--line-hi); border-radius: 4px; padding: 8px 12px; margin-top: 8px; }
+summary { cursor: pointer; color: var(--dim); }
+details ul { margin: 8px 0 0; padding-left: 16px; }
+details pre { white-space: pre-wrap; font-family: var(--body); margin: 8px 0 0; color: var(--dim); }
+.test { color: var(--faint); }
+
+.job { padding: 12px 16px; background: var(--panel); border: 1px solid var(--line-hi); border-radius: 8px; }
+.job[hidden] { display: none; }
+</style>
+</head>
+<body>
+<script src="/nav.js"></script>
+<script src="/llm.js"></script>
+<a class="skip" href="#main">跳到内容</a>
+<header>
+  <h1>角色扮演</h1>
+</header>
+
+<main id="main">
+  <div class="job" id="job" hidden role="status"></div>
+  <section aria-labelledby="h-list">
+    <h2 id="h-list">已有的角色</h2>
+    <p class="lead">在预览页的「05 角色」里，任何一个形象都能扮演这里的角色。点一个角色可以查看，也可以让大模型修改。</p>
+    <div class="list" id="list"><div class="skeleton"></div><div class="skeleton"></div></div>
+  </section>
+
+  <section aria-labelledby="h-make">
+    <h2 id="h-make">新建角色</h2>
+    <p class="lead">挑一部作品、里面的一个角色，再定下故事里的一个时刻。角色只知道这个时刻之前的事，之后的剧情他一概不知。大模型（设置页里「人设」用的那个）写档案，大约要一到三分钟。</p>
+    <form class="grid" id="makeForm" novalidate>
+      <label for="work">作品</label>
+      <input id="work" required placeholder="西游记、红楼梦、甄嬛传、三体……">
+      <label for="role">角色</label>
+      <input id="role" required placeholder="火焰山土地">
+      <label for="moment">时间点</label>
+      <textarea id="moment" required rows="2" placeholder="孙悟空头一回去翠云山借芭蕉扇，被铁扇公主一扇扇到小须弥山之后，还没回到火焰山"></textarea>
+      <div class="sub hint">越具体越好：他在哪、刚发生了什么、接下来的事还没发生。</div>
+      <label for="source">原著片段</label>
+      <textarea id="source" rows="4" placeholder="可以不填。贴上原文的相关章节，档案就以它为准。"></textarea>
+      <label for="rid">角色 ID</label>
+      <input id="rid" class="mono" placeholder="huoyan_tudi（不填就自动起一个）">
+      <div class="sub hint">用作文件夹名，只能用文字、数字、_ 和 -。不能和主播形象重名。</div>
+      <span></span>
+      <div class="actions" style="margin-top:0">
+        <button class="primary" type="submit" id="makeBtn">生成角色档案</button>
+        <label class="check"><input type="checkbox" id="overwrite"> 同名角色就覆盖</label>
+        <span class="hint" id="makeMsg" role="status"></span>
+      </div>
+    </form>
+  </section>
+
+  <section aria-labelledby="h-view" id="view" hidden>
+    <h2 id="h-view"></h2>
+    <p class="lead" id="viewLead"></p>
+    <div class="facts" id="facts"></div>
+    <h3>口头禅（也是他的语音池）</h3>
+    <ul class="chips" id="catch"></ul>
+    <details><summary>他知道的</summary><ul id="knows"></ul></details>
+    <details><summary>他听说的</summary><ul id="heard"></ul></details>
+    <details><summary>身边的人</summary><ul id="relations"></ul></details>
+    <details><summary>冷场时会说起</summary><ul id="idle"></ul></details>
+    <details class="test"><summary>测试用（剧透和外来词，主播看不到）</summary><ul id="test"></ul></details>
+    <details><summary>主播实际拿到的人设</summary><pre id="prompt"></pre></details>
+
+    <h3 style="margin-top:24px">让大模型修改</h3>
+    <p class="hint" style="margin:4px 0 8px">写下要改或要补的地方，没提到的会原样保留。改完立刻生效，改之前的版本存在 archive.prev.json；正在扮演这个角色的连接，要在控制台里重新选一次角色。</p>
+    <textarea id="note" rows="3" placeholder="例如：多写一些他和牛魔王手下的过节；说话再土气一点；时间点改到悟空第二次借扇之前"></textarea>
+    <div class="actions">
+      <button class="primary" id="reviseBtn">按意见修改</button>
+      <span class="hint" id="reviseMsg" role="status"></span>
+    </div>
+  </section>
+
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const api = (path, body) => fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body) } : undefined).then((r) => r.json()).catch((e) => ({ code: -1, msg: '连不上服务：' + e.message }));
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+let current = null;
+let polling = null;
+
+async function loadList() {
+  const r = await api('/api/roles');
+  const roles = r.data?.roles || [];
+  $('list').innerHTML = roles.length ? '' : '<div class="empty">还没有角色。在下面填好作品、角色和时间点，生成第一个。</div>';
+  for (const role of roles) {
+    const b = document.createElement('button');
+    b.className = 'card';
+    b.dataset.id = role.id;
+    b.setAttribute('aria-pressed', String(role.id === current));
+    b.innerHTML = `<h3>${esc(role.name)}</h3><span class="meta">《${esc(role.work)}》 · ${esc(role.id)}</span>` +
+      `<span class="meta">${esc(role.moment)}</span>`;
+    b.onclick = () => show(role.id);
+    $('list').append(b);
+  }
+  if (r.code !== 0) $('list').innerHTML = `<div class="empty">${esc(r.msg)}</div>`;
+}
+
+const items = (el, list) => { $(el).innerHTML = list.length ? list.map((x) => `<li>${esc(x)}</li>`).join('') : '<li>（无）</li>'; };
+
+async function show(id) {
+  const r = await api('/api/roles/' + encodeURIComponent(id));
+  if (r.code !== 0) { $('makeMsg').className = 'hint bad'; $('makeMsg').textContent = r.msg; return; }
+  current = id;
+  const a = r.data.archive;
+  $('view').hidden = false;
+  $('h-view').textContent = `${a.identity.name}（《${a.work}》）`;
+  $('viewLead').textContent = `${a.identity.intro} 此刻：${a.moment}`;
+  const facts = [[a.knows.length, '知道的事'], [a.heard.length, '传闻'], [a.relations.length, '身边的人'],
+    [a.catchphrases.length, '口头禅'], [a.events.length, '突发小事'], [r.data.system_prompt.length, '人设字数']];
+  $('facts').innerHTML = facts.map(([n, t]) => `<div class="fact"><b>${n}</b><span>${t}</span></div>`).join('');
+  items('catch', a.catchphrases);
+  items('knows', a.knows);
+  items('heard', a.heard);
+  items('relations', a.relations.map((x) => x.stance ? `${x.who}：${x.stance}` : x.who));
+  items('idle', a.idle_topics);
+  items('test', [...a.test.spoilers.map((s) => `剧透：${s.probe}（${s.keywords.join('、')}）`),
+    '外来词：' + a.test.outsider_things.join('、')]);
+  $('prompt').textContent = r.data.system_prompt;
+  $('reviseMsg').textContent = '';
+  for (const c of $('list').querySelectorAll('.card')) c.setAttribute('aria-pressed', String(c.dataset.id === id));
+}
+
+function setBusy(busy) {
+  $('makeBtn').disabled = busy;
+  $('reviseBtn').disabled = busy;
+}
+
+function renderJob(job) {
+  if (!job.state) { $('job').hidden = true; setBusy(false); return; }
+  $('job').hidden = false;
+  const secs = Math.round(((job.finished || Date.now() / 1000) - job.started));
+  if (job.state === 'running') {
+    $('job').className = 'job hint busy';
+    $('job').textContent = `正在${job.label}「${job.id}」，已经 ${secs} 秒（一般一到三分钟）……可以离开这个页面，回来还能看到进度。`;
+  } else if (job.state === 'done') {
+    $('job').className = 'job hint good';
+    $('job').textContent = `「${job.id}」${job.label}好了，用了 ${secs} 秒。`;
+  } else {
+    $('job').className = 'job hint bad';
+    llm.text($('job'), `${job.label}「${job.id}」失败：${job.error}`);
+  }
+  setBusy(job.state === 'running');
+}
+
+async function poll(announce) {
+  const r = await api('/api/roles/job');
+  const job = r.data?.job || {};
+  renderJob(job);
+  if (job.state === 'running') { polling = setTimeout(() => poll(true), 3000); return; }
+  polling = null;
+  if (announce && job.state === 'done') { await loadList(); await show(job.id); }
+}
+
+$('makeForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const missing = ['work', 'role', 'moment'].filter((k) => !$(k).value.trim());
+  const idBad = $('rid').value.trim() && !/^[\p{L}\p{N}_-]+$/u.test($('rid').value.trim());
+  $('makeMsg').className = 'hint bad';
+  if (missing.length) { $('makeMsg').textContent = '作品、角色、时间点都要填'; $(missing[0]).focus(); return; }
+  if (idBad) { $('makeMsg').textContent = '角色 ID 只能用文字、数字、_ 和 -'; $('rid').focus(); return; }
+  if (!(await llm.check('role_archive', $('makeMsg')))) return;
+  const r = await api('/api/roles/make', { work: $('work').value, role: $('role').value, moment: $('moment').value,
+    source: $('source').value, id: $('rid').value.trim(), overwrite: $('overwrite').checked });
+  if (r.code !== 0) { $('makeMsg').textContent = r.msg; return; }
+  $('makeMsg').textContent = '';
+  if (!polling) poll(true);
+};
+
+$('reviseBtn').onclick = async () => {
+  if (!current) return;
+  $('reviseMsg').className = 'hint bad';
+  if (!$('note').value.trim()) { $('reviseMsg').textContent = '写一下要怎么改'; $('note').focus(); return; }
+  if (!(await llm.check('role_archive', $('reviseMsg')))) return;
+  const r = await api('/api/roles/revise', { id: current, note: $('note').value });
+  if (r.code !== 0) { $('reviseMsg').textContent = r.msg; return; }
+  $('reviseMsg').textContent = '';
+  $('note').value = '';
+  if (!polling) poll(true);
+};
+
+loadList();
+poll(false);
+</script>
+</body>
+</html>

@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图趣千颜 · 连接器</title>
+<meta name="description" content="管理主播可以调用的 MCP server 和 skill：添加、删除、启用、停用，改动写进本机的 integrations.json。">
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #131209; --panel: #181818; --panel-2: #1F1F1F; --line: #272727; --line-hi: #313131;
+  --ink: #e7ebe3; --dim: #8b948a; --faint: #6b736c; --signal: #c6f432; --signal-ink: #10140a;
+  --bad: #ff8a80; --ok: #4ade80; --body: "Noto Sans SC", "PingFang SC", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, monospace; --ease: cubic-bezier(0.32, 0.72, 0, 1);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--body); font-size: 14px; line-height: 20px; }
+button, input, select, textarea { font: inherit; color: inherit; }
+a { color: var(--signal); }
+.skip { position: absolute; left: -999px; top: 8px; }
+.skip:focus { left: 16px; background: var(--panel); padding: 8px 12px; border-radius: 4px; }
+header { display: flex; align-items: center; gap: 16px; padding: 16px 24px; border: 1px solid var(--line); border-width: 0 0 1px; background: var(--panel); flex-wrap: wrap; }
+header h1 { margin: 0; font-size: 16px; line-height: 24px; font-weight: 700; }
+header .path { font-family: var(--mono); font-size: 11px; line-height: 16px; color: var(--faint); margin-left: auto; word-break: break-all; }
+main { max-width: 980px; margin: 0 auto; padding: 24px 16px 64px; display: flex; flex-direction: column; gap: 24px; }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 24px; }
+h2 { margin: 0 0 4px; font-size: 16px; line-height: 24px; font-weight: 700; }
+h2 .count { color: var(--faint); font-weight: 400; font-size: 12px; margin-left: 6px; }
+.lead { margin: 0 0 16px; color: var(--dim); text-wrap: pretty; }
+.hint { color: var(--faint); font-size: 12px; line-height: 16px; text-wrap: pretty; }
+.hint.bad { color: var(--bad); }
+.hint.good { color: var(--ok); }
+.hint.busy { color: var(--signal); }
+code { font-family: var(--mono); font-size: 12px; color: var(--dim); }
+.list { display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; }
+.empty { color: var(--faint); font-size: 13px; padding: 10px 0 16px; }
+.item { border: 1px solid var(--line-hi); border-radius: 6px; padding: 14px 16px; background: var(--panel-2); }
+.item.off { opacity: .62; }
+.item-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.item-head b { font-family: var(--mono); font-size: 14px; }
+.badge { font-size: 11px; line-height: 16px; padding: 1px 7px; border-radius: 99px; border: 1px solid var(--line-hi); color: var(--dim); }
+.badge.on { color: var(--signal); border-color: #c6f43266; }
+.badge.off { color: var(--faint); }
+.target { font-family: var(--mono); font-size: 12px; color: var(--dim); margin-top: 6px; word-break: break-all; }
+.meta { color: var(--faint); font-size: 12px; margin-top: 4px; }
+.actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+button { background: var(--panel); border: 1px solid var(--line-hi); border-radius: 4px; padding: 7px 11px; cursor: pointer; font-weight: 500; white-space: nowrap; transition: all 300ms var(--ease); }
+button:hover { border-color: var(--dim); }
+button:active { transform: scale(.98); }
+button:disabled { opacity: .4; cursor: not-allowed; }
+button.primary { background: var(--signal); border-color: var(--signal); color: var(--signal-ink); font-weight: 700; }
+button.danger { border-color: #ff3a2f55; color: #ff8a80; }
+button.danger:hover { background: #ff3a2f1a; }
+pre.out { margin: 10px 0 0; padding: 10px 12px; border-radius: 4px; background: #0e100e; border: 1px solid var(--line);
+  color: var(--dim); font-family: var(--mono); font-size: 11px; line-height: 16px; white-space: pre-wrap; word-break: break-word; max-height: 240px; overflow: auto; }
+pre.out.bad { color: var(--bad); }
+details { border-top: 1px solid var(--line); padding-top: 14px; }
+summary { cursor: pointer; color: var(--dim); font-weight: 500; }
+summary:hover { color: var(--ink); }
+.grid { display: grid; grid-template-columns: 128px 1fr; gap: 10px 14px; align-items: start; margin-top: 14px; }
+@media (max-width: 640px) { .grid { grid-template-columns: 1fr; gap: 6px; } }
+.grid > label { color: var(--dim); padding-top: 8px; }
+@media (max-width: 640px) { .grid > label { padding-top: 0; } }
+input, select, textarea { background: var(--panel-2); border: 1px solid var(--line-hi); border-radius: 4px; padding: 8px 10px; outline: none; width: 100%; }
+input:focus-visible, select:focus-visible, textarea:focus-visible { border-color: var(--signal); box-shadow: 0 0 0 2px #c6f43255; }
+textarea { resize: vertical; min-height: 64px; font-family: var(--mono); font-size: 12px; line-height: 18px; }
+input.mono, input[name=url], input[name=command], input[name=token] { font-family: var(--mono); font-size: 12px; }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 14px; }
+.row .hint { flex: 1; min-width: 200px; }
+.hidden { display: none !important; }
+.toast { position: sticky; bottom: 12px; align-self: flex-start; background: var(--panel); border: 1px solid var(--line-hi);
+  border-radius: 6px; padding: 10px 14px; color: var(--dim); box-shadow: 0 4px 20px #0008; }
+.toast.bad { color: var(--bad); border-color: #ff3a2f55; }
+.toast.ok { color: var(--ok); }
+</style>
+</head>
+<body>
+<script src="/nav.js"></script>
+<a class="skip" href="#main">跳到内容</a>
+<header>
+  <h1>连接器</h1>
+  <span class="hint">MCP server 与 skill：主播以后按这里的开关使用</span>
+  <span class="path" id="path"></span>
+</header>
+
+<main id="main">
+  <section aria-labelledby="h-mcp">
+    <h2 id="h-mcp">MCP server <span class="count" id="mcpCount"></span></h2>
+    <p class="lead">按 Model Context Protocol 接进来的服务。stdio 由这里启动本地进程，HTTP 连一个已经跑着的地址。
+      添加、启用、停用、删除都会立刻写进本机配置文件；停用的不会启动，也不会被调用。</p>
+    <div class="list" id="mcpList"><div class="skeleton hint">读取中…</div></div>
+    <details>
+      <summary>添加 MCP server</summary>
+      <form data-kind="mcp" autocomplete="off">
+        <div class="grid">
+          <label for="mcp-name">名字</label>
+          <input id="mcp-name" name="name" required maxlength="64" placeholder="uno-task-service">
+          <label for="mcp-type">类型</label>
+          <select id="mcp-type" name="type">
+            <option value="stdio">stdio（启动本地命令）</option>
+            <option value="http">HTTP（已有地址）</option>
+          </select>
+          <label for="mcp-command" data-for="command">命令</label>
+          <input id="mcp-command" name="command" data-for="command" class="mono" placeholder="python tools/uno_mcp.py">
+          <label for="mcp-url" data-for="url" class="hidden">地址</label>
+          <input id="mcp-url" name="url" data-for="url" class="mono hidden" placeholder="http://127.0.0.1:9700/mcp">
+          <label for="mcp-token">token</label>
+          <input id="mcp-token" name="token" type="password" class="mono" placeholder="可留空；也可写 ${UNO_TOKEN}，从环境读">
+          <label for="mcp-env">环境变量</label>
+          <textarea id="mcp-env" name="env" placeholder="每行一个 KEY=VALUE（stdio 用）"></textarea>
+          <label for="mcp-cwd">工作目录</label>
+          <input id="mcp-cwd" name="cwd" class="mono" placeholder="可留空，默认仓库根目录">
+          <label for="mcp-timeout">超时（秒）</label>
+          <input id="mcp-timeout" name="timeout" type="number" min="1" max="300" step="1" value="30">
+        </div>
+        <div class="row"><button class="primary" type="submit">添加</button><span class="hint">添加后默认启用；也可以先取消下面的勾选。</span></div>
+      </form>
+    </details>
+  </section>
+
+  <section aria-labelledby="h-skill">
+    <h2 id="h-skill">skill <span class="count" id="skillCount"></span></h2>
+    <p class="lead">轻量的本地能力：command 收一个 JSON 参数、从 stdout 回 JSON；http 收 POST 的
+      <code>{"name","arguments"}</code> 并回 JSON。查询任务、启动/停止服务这类操作都可以做成 skill。</p>
+    <div class="list" id="skillList"><div class="skeleton hint">读取中…</div></div>
+    <details>
+      <summary>添加 skill</summary>
+      <form data-kind="skill" autocomplete="off">
+        <div class="grid">
+          <label for="skill-name">名字</label>
+          <input id="skill-name" name="name" required maxlength="64" placeholder="service-hub">
+          <label for="skill-type">类型</label>
+          <select id="skill-type" name="type">
+            <option value="command">command（本地命令）</option>
+            <option value="http">HTTP（已有地址）</option>
+          </select>
+          <label for="skill-command" data-for="command">命令</label>
+          <input id="skill-command" name="command" data-for="command" class="mono" placeholder="python tools/service_hub_skill.py">
+          <label for="skill-url" data-for="url" class="hidden">地址</label>
+          <input id="skill-url" name="url" data-for="url" class="mono hidden" placeholder="http://127.0.0.1:9800/skill">
+          <label for="skill-token">token</label>
+          <input id="skill-token" name="token" type="password" class="mono" placeholder="可留空；也可写 ${SERVICE_HUB_TOKEN}">
+          <label for="skill-env">环境变量</label>
+          <textarea id="skill-env" name="env" placeholder="每行一个 KEY=VALUE（command 用）"></textarea>
+          <label for="skill-cwd">工作目录</label>
+          <input id="skill-cwd" name="cwd" class="mono" placeholder="可留空，默认仓库根目录">
+          <label for="skill-timeout">超时（秒）</label>
+          <input id="skill-timeout" name="timeout" type="number" min="1" max="300" step="1" value="30">
+          <label for="skill-description">说明</label>
+          <input id="skill-description" name="description" maxlength="500" placeholder="给主播看的一句话：这个 skill 能做什么">
+          <label for="skill-schema">参数</label>
+          <textarea id="skill-schema" name="input_schema" placeholder='可留空；JSON Schema，例如 {"type":"object","properties":{"id":{"type":"string"}}}'></textarea>
+        </div>
+        <div class="row"><button class="primary" type="submit">添加</button><span class="hint">添加后默认启用。</span></div>
+      </form>
+    </details>
+  </section>
+
+  <div class="toast" id="toast" role="status">改动写进本机配置文件，下一次调用就生效，不用重启。</div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+let view = null;
+
+function toast(text, kind = '') {
+  const el = $('toast');
+  el.textContent = text;
+  el.className = 'toast' + (kind ? ' ' + kind : '');
+}
+
+async function api(path, method = 'GET', body) {
+  const r = await fetch(path, body === undefined ? { method } : {
+    method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const j = await r.json().catch(() => ({ code: -1, msg: `HTTP ${r.status}` }));
+  if (j.code !== 0) throw new Error(j.msg || `HTTP ${r.status}`);
+  return j.data;
+}
+
+function render() {
+  if (!view) return;
+  $('path').textContent = view.path;
+  if (view.error) {
+    toast('配置文件有问题：' + view.error, 'bad');
+    $('path').title = view.error;
+  }
+  const draw = (listEl, items, kind) => {
+    listEl.innerHTML = items.length ? '' : '<div class="empty">还没有。用下面的表单添加一个。</div>';
+    for (const it of items) {
+      const card = document.createElement('article');
+      card.className = 'item' + (it.enabled ? '' : ' off');
+      const target = it.command ? it.command.join(' ') : it.url;
+      const meta = [`超时 ${it.timeout} 秒`];
+      if (it.token_set) meta.push(`token ${it.token_masked}`);
+      if (it.env_keys && it.env_keys.length) meta.push('env: ' + it.env_keys.join(', '));
+      if (it.header_keys && it.header_keys.length) meta.push('headers: ' + it.header_keys.join(', '));
+      if (it.description) meta.push(it.description);
+      card.innerHTML = `
+        <div class="item-head"><b>${esc(it.name)}</b>
+          <span class="badge">${esc(it.type)}</span>
+          <span class="badge ${it.enabled ? 'on' : 'off'}">${it.enabled ? '已启用' : '已停用'}</span></div>
+        <div class="target">${esc(target || '（没有命令或地址）')}</div>
+        <div class="meta">${esc(meta.join(' · '))}</div>
+        <div class="actions">
+          <button data-act="toggle" data-kind="${kind}" data-name="${esc(it.name)}">${it.enabled ? '停用' : '启用'}</button>
+          <button data-act="test" data-kind="${kind}" data-name="${esc(it.name)}">测试</button>
+          <button class="danger" data-act="delete" data-kind="${kind}" data-name="${esc(it.name)}">删除</button>
+        </div>
+        <pre class="out hidden" data-out="${kind}:${esc(it.name)}"></pre>`;
+      listEl.appendChild(card);
+    }
+  };
+  draw($('mcpList'), view.mcp_servers, 'mcp');
+  draw($('skillList'), view.skills, 'skill');
+  $('mcpCount').textContent = view.mcp_servers.length ? `（${view.mcp_servers.length}）` : '';
+  $('skillCount').textContent = view.skills.length ? `（${view.skills.length}）` : '';
+}
+
+async function load() {
+  try {
+    view = await api('/api/integrations');
+    render();
+  } catch (e) {
+    toast('读取失败：' + e.message, 'bad');
+  }
+}
+
+async function act(button) {
+  const { act, kind, name } = button.dataset;
+  const label = `${kind}/${name}`;
+  const out = document.querySelector(`pre[data-out="${CSS.escape(kind + ':' + name)}"]`);
+  const showOut = (text, bad) => {
+    if (!out) return;
+    out.textContent = text;
+    out.classList.remove('hidden');
+    out.classList.toggle('bad', !!bad);
+  };
+  if (act === 'toggle') {
+    button.disabled = true;
+    try {
+      view = await api(`/api/integrations/${kind}/${encodeURIComponent(name)}`, 'PATCH',
+        { enabled: !(view[section(kind)].find((x) => x.name === name) || {}).enabled });
+      render();
+      toast(`${label} 已${(view[section(kind)].find((x) => x.name === name) || {}).enabled ? '启用' : '停用'}，已写入配置`, 'ok');
+    } catch (e) { toast('操作失败：' + e.message, 'bad'); button.disabled = false; }
+  } else if (act === 'delete') {
+    if (!confirm(`删除 ${label}？配置文件里也会删掉。`)) return;
+    button.disabled = true;
+    try {
+      view = await api(`/api/integrations/${kind}/${encodeURIComponent(name)}`, 'DELETE');
+      render();
+      toast(`${label} 已删除`, 'ok');
+    } catch (e) { toast('删除失败：' + e.message, 'bad'); button.disabled = false; }
+  } else if (act === 'test') {
+    button.disabled = true;
+    showOut('连接中…', false);
+    try {
+      const data = await api(`/api/integrations/${kind}/${encodeURIComponent(name)}/test`, 'POST', {});
+      if (kind === 'mcp') {
+        const server = data.server || {};
+        const tools = (data.tools || []).map((t) => `  - ${t.name}${t.description ? '：' + t.description : ''}`).join('\n');
+        showOut(`OK · ${server.name || 'MCP server'} ${server.version || ''} · 协议 ${data.protocol || '?'}\n` +
+          `${(data.tools || []).length} 个工具${tools ? '\n' + tools : ''}`, false);
+      } else {
+        showOut(`OK · ${data.type} skill${data.description ? '：' + data.description : ''}\n超时 ${data.timeout} 秒`, false);
+      }
+    } catch (e) { showOut('失败：' + e.message, true); }
+    button.disabled = false;
+  }
+}
+
+const section = (kind) => kind === 'mcp' ? 'mcp_servers' : 'skills';
+
+function parseEnv(text) {
+  const out = {};
+  for (const line of String(text || '').split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const i = trimmed.indexOf('=');
+    if (i <= 0) throw new Error(`环境变量这一行不对：${trimmed}（要 KEY=VALUE）`);
+    out[trimmed.slice(0, i).trim()] = trimmed.slice(i + 1).trim();
+  }
+  return out;
+}
+
+function toggleFields(form) {
+  const type = form.querySelector('[name=type]').value;
+  const command = type === 'stdio' || type === 'command';
+  for (const el of form.querySelectorAll('[data-for=command]')) el.classList.toggle('hidden', !command);
+  for (const el of form.querySelectorAll('[data-for=url]')) el.classList.toggle('hidden', command);
+}
+
+for (const form of document.querySelectorAll('form[data-kind]')) {
+  const kind = form.dataset.kind;
+  form.querySelector('[name=type]').addEventListener('change', () => toggleFields(form));
+  toggleFields(form);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const data = Object.fromEntries(new FormData(form));
+    const item = { name: data.name.trim(), type: data.type, timeout: Number(data.timeout) || 30 };
+    try {
+      const env = parseEnv(data.env);
+      if (Object.keys(env).length) item.env = env;
+      if (data.token && data.token.trim()) item.token = data.token.trim();
+      if (data.cwd && data.cwd.trim()) item.cwd = data.cwd.trim();
+      if (item.type === 'stdio' || item.type === 'command') item.command = data.command.trim();
+      else item.url = data.url.trim();
+      if (kind === 'skill') {
+        if (data.description && data.description.trim()) item.description = data.description.trim();
+        if (data.input_schema && data.input_schema.trim()) item.input_schema = JSON.parse(data.input_schema);
+      }
+      const button = form.querySelector('button[type=submit]');
+      button.disabled = true;
+      view = await api(`/api/integrations/${kind}`, 'POST', item);
+      render();
+      form.reset();
+      toggleFields(form);
+      toast(`已添加 ${kind}/${item.name}，写入配置文件并生效`, 'ok');
+    } catch (err) {
+      toast('添加失败：' + err.message, 'bad');
+    } finally {
+      form.querySelector('button[type=submit]').disabled = false;
+    }
+  });
+}
+
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-act]');
+  if (b) act(b);
+});
+
+load();
+</script>
+</body>
+</html>

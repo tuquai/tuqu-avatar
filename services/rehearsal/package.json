@@ -1,0 +1,8 @@
+{
+  "name": "tuqu-avatar-rehearsal",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test *.test.mjs", "start": "node server.mjs" },
+  "engines": { "node": ">=22" },
+  "dependencies": { "hls.js": "1.7.5", "qrcode": "1.5.4" }
+}

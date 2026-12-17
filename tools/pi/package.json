@@ -1,0 +1,8 @@
+{
+  "name": "tuqu-avatar-pi",
+  "private": true,
+  "description": "Project-local Pi CLI for tuqu-avatar; install with scripts/install-pi.sh",
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.7.0"
+  }
+}

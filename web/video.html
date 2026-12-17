@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图趣千颜 · 口播视频</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=JetBrains+Mono:wght@400;600&family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
+<!-- 口播视频: a host reads a script, with the moods, actions and pauses the read role's model
+     suggests (POST /api/console/direct) and the user edits, and the reading is recorded
+     (/human echo, record: true → SSE read_video with the MP4). Same look as the preview page. -->
+<style>
+:root {
+  --bg: #0d0f0e; --panel: #151816; --panel-2: #1b1f1c; --line: #2a2f2b; --line-hi: #3a423c;
+  --ink: #e7ebe3; --dim: #8b948a; --faint: #59615a; --signal: #c6f432; --signal-ink: #10140a;
+  --air: #ff3b2f; --warn: #ffb020; --ok: #4ade80;
+  --display: "Chakra Petch", "Noto Sans SC", sans-serif;
+  --body: "Noto Sans SC", "PingFang SC", "Hiragino Sans", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--body); font-size: 14px; }
+body { min-height: 100vh; background: radial-gradient(1200px 600px at 10% -10%, #1e261b 0%, transparent 60%), var(--bg); }
+button, input, select, textarea { font: inherit; color: inherit; }
+main { display: grid; grid-template-columns: minmax(280px, 380px) 1fr; gap: 22px; padding: 22px; max-width: 1400px; margin: 0 auto; }
+@media (max-width: 900px) { main { grid-template-columns: 1fr; padding: 16px; } }
+.col { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 16px 18px 18px; }
+h1 { font-family: var(--display); font-size: 15px; letter-spacing: .08em; margin: 0; }
+h2 { margin: 0 0 14px; font-family: var(--display); font-size: 12px; font-weight: 600; letter-spacing: .18em; color: var(--dim);
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+h2 .idx { color: var(--signal); font-family: var(--mono); letter-spacing: 0; }
+h2 .note { margin-left: auto; letter-spacing: 0; font-family: var(--body); color: var(--faint); font-weight: 400; }
+.monitor { position: relative; aspect-ratio: 720 / 952; background: #050605; border-radius: 4px; overflow: hidden; border: 1px solid var(--line-hi); }
+.monitor video { width: 100%; height: 100%; object-fit: contain; display: block; }
+.standby { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; color: var(--faint);
+  font-family: var(--display); letter-spacing: .2em; font-size: 13px; background: repeating-linear-gradient(45deg, #0a0c0a 0 12px, #0d100d 12px 24px); }
+.standby.hide { display: none; }
+.subtitle { position: absolute; left: 6%; right: 6%; bottom: 7%; text-align: center; font-size: 16px; font-weight: 500;
+  text-shadow: 0 2px 6px #000, 0 0 2px #000; opacity: 0; transition: opacity .25s; }
+.subtitle.on { opacity: 1; }
+select, input[type=text], input[type=number], textarea { background: var(--panel-2); border: 1px solid var(--line-hi);
+  border-radius: 4px; padding: 8px 10px; outline: none; min-width: 0; }
+select:focus, input:focus, textarea:focus { border-color: var(--signal); }
+textarea { width: 100%; resize: vertical; line-height: 1.6; }
+#script { min-height: 140px; font-size: 15px; }
+button { background: var(--panel-2); border: 1px solid var(--line-hi); border-radius: 4px; padding: 8px 14px; cursor: pointer; white-space: nowrap; }
+button:hover { border-color: var(--dim); }
+button:disabled { opacity: .4; cursor: not-allowed; }
+button.primary { background: var(--signal); color: var(--signal-ink); border-color: var(--signal); font-family: var(--display); font-weight: 700; letter-spacing: .1em; padding: 9px 22px; }
+button.danger { border-color: #ff3b2f66; color: #ff8a80; }
+button.icon { padding: 6px 9px; color: var(--dim); }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.row + .row, textarea + .row, .row + textarea { margin-top: 12px; }
+.stack { display: grid; gap: 10px; }
+.stack label { display: grid; gap: 4px; color: var(--dim); font-size: 12px; }
+.hint { color: var(--faint); font-size: 12px; margin: 8px 0 0; }
+.hint.bad { color: #ff8a80; } .hint.good { color: var(--ok); }
+.hint a { color: var(--signal); }
+/* the cue sheet: one sentence a row */
+.cues { display: grid; gap: 6px; }
+.cue { display: grid; grid-template-columns: 26px 72px 110px 140px 1fr auto; gap: 6px; align-items: center;
+  padding: 6px; border: 1px solid transparent; border-radius: 4px; }
+.cue.head { color: var(--faint); font-size: 12px; padding-top: 0; padding-bottom: 0; }
+.cue.now { border-color: var(--signal); background: #c6f43210; }
+.cue .n { font-family: var(--mono); color: var(--faint); text-align: right; }
+.cue .ops { display: flex; gap: 4px; }
+@media (max-width: 700px) {
+  .cue { grid-template-columns: 26px 1fr 1fr; }
+  .cue .text { grid-column: 1 / -1; }
+  .cue.head { display: none; }
+}
+.take { display: grid; gap: 8px; margin-top: 12px; }
+.take video { width: 100%; max-height: 70vh; background: #000; border-radius: 4px; }
+.take a { color: var(--signal); }
+.empty { color: var(--faint); font-size: 13px; padding: 8px 0; }
+</style>
+</head>
+<body>
+<script src="/nav.js"></script>
+<main>
+  <div class="col">
+    <section aria-labelledby="h-host">
+      <h2 id="h-host"><span class="idx">01</span>主播出镜<span class="note" id="conn">未连接</span></h2>
+      <div class="monitor">
+        <video id="video" autoplay playsinline></video>
+        <div class="standby" id="standby">STANDBY</div>
+        <div class="subtitle" id="subtitle"></div>
+      </div>
+      <div class="stack" style="margin-top:12px">
+        <label>主播<select id="avatar"></select></label>
+        <label>声音<select id="voice"></select></label>
+        <label id="descBox">音色描述<input type="text" id="desc"></label>
+        <label>画幅
+          <select id="aspect">
+            <option value="original">原始分辨率</option>
+            <option value="9:16">9:16 手机 · 720×1280</option>
+            <option value="3:4">3:4 竖屏 · 720×960</option>
+            <option value="1:1">1:1 方形 · 720×720</option>
+            <option value="16:9">16:9 宽屏 · 1280×720</option>
+          </select>
+        </label>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <button class="primary" id="btnConnect">连接</button>
+      </div>
+      <p class="hint">连接会接管这位主播：预览页或个人助理链接里正在用她的连接会断开。画幅在连接时生效。</p>
+    </section>
+  </div>
+
+  <div class="col">
+    <section aria-labelledby="h-script">
+      <h2 id="h-script"><span class="idx">02</span>口播台词<span class="note">最多 3000 字</span></h2>
+      <textarea id="script" maxlength="3000" placeholder="把要念的台词贴在这里，字不会被改。"></textarea>
+      <div class="row">
+        <button class="primary" id="btnDirect" disabled>AI 拆成提示词</button>
+        <button id="btnPlain" disabled>不用 AI，直接拆句</button>
+        <span class="hint" id="directHint" style="margin:0">先连接主播</span>
+      </div>
+    </section>
+
+    <section aria-labelledby="h-cues">
+      <h2 id="h-cues"><span class="idx">03</span>提示词<span class="note">每句的停顿、情绪和动作都能改；情绪「不变」= 跟上一句一样</span></h2>
+      <div class="cues" id="cues"><div class="empty">拆好的句子会列在这里。</div></div>
+      <div class="row" style="margin-top:12px"><button id="btnAdd" disabled>＋ 加一句</button></div>
+    </section>
+
+    <section aria-labelledby="h-take">
+      <h2 id="h-take"><span class="idx">04</span>录制<span class="note">只录主播的画面和声音，保留 7 天</span></h2>
+      <div class="row">
+        <button class="primary" id="btnRecord" disabled>开始录制</button>
+        <button class="danger" id="btnStop" disabled>停止</button>
+        <span class="hint" id="takeHint" style="margin:0"></span>
+      </div>
+      <div class="take" id="take" hidden></div>
+    </section>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('video.' + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('video.' + k, JSON.stringify(v)); } catch {} },
+};
+const DESIGN = '';  // the voice option that designs a voice from a description
+let status = null, pc = null, sessionid = null, sse = null;
+let tags = { moods: [], actions: [] };  // what the connected host can play (labels)
+let cues = [];                           // [{ text, mood, actions, pause }]
+let reading = null;                      // { id, done } of the take being recorded
+
+const post = (path, body) => fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  .then((r) => r.json()).catch((e) => ({ code: -1, msg: e.message }));
+function hint(id, text, cls = '') { $(id).textContent = text; $(id).className = 'hint' + (cls ? ' ' + cls : ''); }
+
+/* ── host and voice ─────────────────────────────── */
+async function loadStatus() {
+  status = (await fetch('/api/console/status').then((r) => r.json())).data;
+  const keep = $('avatar').value || store.get('avatar', status.default_avatar);
+  $('avatar').replaceChildren(...status.avatars.map((a) => new Option(status.avatar_personas?.[a]?.name || a, a)));
+  if (!status.avatars.length) $('avatar').add(new Option('还没有主播：先到「导入主播」', ''));
+  $('avatar').value = status.avatars.includes(keep) ? keep : status.default_avatar;
+  const voices = status.engines?.voxcpm2?.voices || [];
+  $('voice').replaceChildren(new Option('按描述设计音色', DESIGN), ...voices.map((v) => new Option(v.name, v.id)));
+  $('desc').value = store.get('desc', status.engines?.voxcpm2?.defaults?.description || '');
+  $('aspect').value = store.get('aspect', 'original');
+  hostVoice();
+}
+// the chosen host's own voice, when it has one
+function hostVoice() {
+  const own = status?.avatar_personas?.[$('avatar').value]?.voice_id;
+  const has = [...$('voice').options].some((o) => o.value === own);
+  $('voice').value = has ? own : store.get('voice', DESIGN);
+  if (![...$('voice').options].some((o) => o.value === $('voice').value)) $('voice').value = DESIGN;
+  $('descBox').hidden = $('voice').value !== DESIGN;
+}
+const tts = () => ({ engine: 'voxcpm2', voice_id: $('voice').value, description: $('desc').value.trim(), seed: '' });
+$('avatar').onchange = () => { store.set('avatar', $('avatar').value); hostVoice(); if (sessionid) disconnect('换了主播，请重新连接'); };
+$('voice').onchange = () => { store.set('voice', $('voice').value); $('descBox').hidden = $('voice').value !== DESIGN; };
+$('desc').oninput = () => store.set('desc', $('desc').value);
+$('aspect').onchange = () => store.set('aspect', $('aspect').value);
+
+/* ── connection ─────────────────────────────────── */
+async function connect() {
+  if (!$('avatar').value) return;
+  $('btnConnect').disabled = true; $('conn').textContent = '连接中…';
+  try {
+    pc = new RTCPeerConnection({ sdpSemantics: 'unified-plan' });
+    const stream = new MediaStream();
+    $('video').srcObject = stream;
+    pc.addEventListener('track', (e) => stream.addTrack(e.track));
+    pc.addTransceiver('video', { direction: 'recvonly' });
+    pc.addTransceiver('audio', { direction: 'recvonly' });
+    await pc.setLocalDescription(await pc.createOffer());
+    await new Promise((resolve) => {
+      if (pc.iceGatheringState === 'complete') return resolve();
+      const timer = setTimeout(resolve, 5000);
+      pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(timer); resolve(); } });
+    });
+    const aspect = $('aspect').value;
+    const answer = await post('/offer', { sdp: pc.localDescription.sdp, type: pc.localDescription.type, avatar: $('avatar').value,
+      take_over: true, aspect, fit: aspect === 'original' ? 'contain' : 'cover' });
+    if (!answer.sdp) throw new Error(answer.msg || '服务端拒绝连接');
+    await pc.setRemoteDescription({ sdp: answer.sdp, type: answer.type });
+    sessionid = answer.sessionid;
+    pc.addEventListener('connectionstatechange', () => {
+      if (['failed', 'closed', 'disconnected'].includes(pc?.connectionState)) disconnect('连接断开');
+    });
+    openSSE();
+    $('standby').classList.add('hide');
+    $('conn').textContent = '已连接 · ' + ($('avatar').selectedOptions[0]?.text || '');
+    $('btnConnect').textContent = '断开';
+    hint('directHint', '');
+    refresh();
+  } catch (e) {
+    disconnect('连接失败：' + e.message);
+  } finally {
+    $('btnConnect').disabled = false;
+  }
+}
+function disconnect(reason) {
+  sse?.close(); sse = null;
+  if (sessionid) post('/api/live/end', { sessionid });
+  pc?.close(); pc = null; sessionid = null;
+  $('video').srcObject = null;
+  $('standby').classList.remove('hide');
+  $('conn').textContent = reason || '未连接';
+  $('btnConnect').textContent = '连接';
+  hint('directHint', '先连接主播');
+  if (reading && !reading.done) { reading.done = true; hint('takeHint', '连接断了，这一条没有录完', 'bad'); }
+  refresh();
+}
+$('btnConnect').onclick = () => (sessionid ? disconnect() : connect());
+
+function openSSE() {
+  sse = new EventSource('/sse?sessionid=' + encodeURIComponent(sessionid));
+  sse.onmessage = (m) => {
+    let ev; try { ev = JSON.parse(m.data); } catch { return; }
+    if (ev.status === 'start' && ev.text) {
+      $('subtitle').textContent = ev.text; $('subtitle').classList.add('on');
+      if (reading && ev.read_id === reading.id) markSpoken(ev.text);
+    } else if (ev.status === 'end') {
+      $('subtitle').classList.remove('on');
+    } else if (ev.status === 'read_video' && reading && ev.id === reading.id) {
+      finishTake(ev);
+    } else if (ev.status === 'error') {
+      hint('takeHint', ev.msg, 'bad');
+    }
+  };
+}
+
+/* ── the cue sheet ──────────────────────────────── */
+// Cues written back as a script: each sentence with its pause, mood and actions as tags
+// (read the same way as the cues came: src/services/read_script.rs `script_of` test).
+function scriptOf(list) {
+  return list.filter((c) => c.text.trim()).map((c) => (c.pause ? `[停顿${c.pause}]` : '') + (c.mood ? `[${c.mood}]` : '')
+    + c.actions.map((a) => `[${a}]`).join('') + c.text.trim()).join('');
+}
+async function direct(useAi) {
+  const text = $('script').value.trim();
+  if (!text || !sessionid) return;
+  $('btnDirect').disabled = $('btnPlain').disabled = true;
+  hint('directHint', useAi ? 'AI 正在拆分，长稿可能要半分钟…' : '');
+  const r = await post('/api/console/direct', { sessionid, text, plain: !useAi });
+  if (r.code !== 0) { hint('directHint', r.msg || '拆分失败', 'bad'); refresh(); return; }
+  tags = { moods: r.data.moods, actions: r.data.actions };
+  cues = r.data.cues;
+  hint('directHint', r.data.problem && useAi ? r.data.problem : `拆成 ${cues.length} 句。检查一下再录制。`, r.data.problem && useAi ? 'bad' : 'good');
+  drawCues();
+  refresh();
+}
+$('btnDirect').onclick = () => direct(true);
+$('btnPlain').onclick = () => direct(false);
+
+function select(options, value, blank) {
+  const s = document.createElement('select');
+  s.add(new Option(blank, ''));
+  for (const o of options) s.add(new Option(o.startsWith('动效:') ? '✦ ' + o.slice(3) : o, o));
+  if (value && !options.includes(value)) s.add(new Option(value + '（没有这个）', value));
+  s.value = value || '';
+  return s;
+}
+function drawCues() {
+  const box = $('cues');
+  if (!cues.length) { box.innerHTML = '<div class="empty">拆好的句子会列在这里。</div>'; return; }
+  const head = document.createElement('div');
+  head.className = 'cue head';
+  head.innerHTML = '<span></span><span>停顿（秒）</span><span>情绪</span><span>动作 / 动效</span><span>台词</span><span></span>';
+  box.replaceChildren(head, ...cues.map((cue, i) => {
+    const row = document.createElement('div');
+    row.className = 'cue'; row.dataset.i = i;
+    const n = document.createElement('span'); n.className = 'n'; n.textContent = i + 1;
+    const pause = document.createElement('input');
+    Object.assign(pause, { type: 'number', min: 0, max: 1.2, step: 0.1, placeholder: '—', value: cue.pause ?? '' });
+    pause.setAttribute('aria-label', `第 ${i + 1} 句前停顿`);
+    pause.oninput = () => { const v = parseFloat(pause.value); cue.pause = v > 0 ? Math.min(v, 1.2) : null; };
+    const mood = select(tags.moods, cue.mood, '不变');
+    mood.setAttribute('aria-label', `第 ${i + 1} 句情绪`);
+    mood.disabled = !tags.moods.length;
+    mood.onchange = () => { cue.mood = mood.value || null; };
+    const action = select(tags.actions, cue.actions[0], '无');
+    action.setAttribute('aria-label', `第 ${i + 1} 句动作`);
+    action.disabled = !tags.actions.length;
+    action.onchange = () => { cue.actions = action.value ? [action.value] : []; };
+    const text = document.createElement('input');
+    Object.assign(text, { type: 'text', value: cue.text, className: 'text' });
+    text.setAttribute('aria-label', `第 ${i + 1} 句台词`);
+    text.oninput = () => { cue.text = text.value; refresh(); };
+    const ops = document.createElement('span'); ops.className = 'ops';
+    const add = document.createElement('button'); add.className = 'icon'; add.textContent = '＋'; add.title = '在下面加一句';
+    add.onclick = () => { cues.splice(i + 1, 0, { text: '', mood: null, actions: [], pause: null }); drawCues(); refresh(); };
+    const del = document.createElement('button'); del.className = 'icon'; del.textContent = '✕'; del.title = '删掉这句';
+    del.onclick = () => { cues.splice(i, 1); drawCues(); refresh(); };
+    ops.append(add, del);
+    row.append(n, pause, mood, action, text, ops);
+    return row;
+  }));
+}
+$('btnAdd').onclick = () => { cues.push({ text: '', mood: null, actions: [], pause: null }); drawCues(); refresh(); };
+
+/* ── recording ──────────────────────────────────── */
+function markSpoken(text) {
+  const rows = [...document.querySelectorAll('.cue[data-i]')];
+  const at = rows.findIndex((row, i) => cues[i]?.text.trim() && (cues[i].text.includes(text) || text.includes(cues[i].text.trim())));
+  rows.forEach((row, i) => row.classList.toggle('now', i === at));
+}
+async function record() {
+  const script = scriptOf(cues);
+  if (!script || !sessionid) return;
+  reading = { id: null, done: false };
+  $('take').hidden = true; $('take').replaceChildren();
+  hint('takeHint', '录制中，主播念完会自动生成视频…');
+  refresh();
+  const r = await post('/human', { sessionid, type: 'echo', text: script, interrupt: true, record: true, tts: tts() });
+  if (r.code !== 0) { reading.done = true; hint('takeHint', r.msg, 'bad'); refresh(); return; }
+  reading.id = r.data.read_id;
+}
+function finishTake(ev) {
+  reading.done = true;
+  document.querySelectorAll('.cue.now').forEach((row) => row.classList.remove('now'));
+  if (ev.error) { hint('takeHint', ev.error, 'bad'); refresh(); return; }
+  hint('takeHint', `录好了，${ev.seconds} 秒。`, 'good');
+  const video = document.createElement('video');
+  video.controls = true; video.src = ev.url; video.preload = 'metadata';
+  const link = document.createElement('a');
+  const name = $('avatar').selectedOptions[0]?.text || '主播';
+  const d = new Date(), two = (n) => String(n).padStart(2, '0');  // local time, e.g. 20261214-0930
+  const when = `${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}`;
+  link.href = ev.url; link.download = `${name}-口播-${when}.mp4`;
+  link.textContent = `下载 MP4（${ev.seconds} 秒）`;
+  $('take').replaceChildren(video, link); $('take').hidden = false;
+  refresh();
+}
+$('btnRecord').onclick = record;
+$('btnStop').onclick = async () => { if (sessionid) await post('/interrupt_talk', { sessionid }); };
+
+function refresh() {
+  const busy = !!reading && !reading.done;
+  const hasScript = !!$('script').value.trim();
+  $('btnDirect').disabled = $('btnPlain').disabled = !sessionid || !hasScript || busy;
+  $('btnAdd').disabled = !sessionid || busy;
+  $('btnRecord').disabled = !sessionid || busy || !scriptOf(cues);
+  $('btnStop').disabled = !sessionid || !busy;
+}
+$('script').oninput = refresh;
+window.addEventListener('pagehide', () => {
+  if (sessionid) fetch('/api/live/end', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionid }), keepalive: true });
+});
+loadStatus().then(refresh).catch((e) => hint('directHint', '读取状态失败：' + e.message, 'bad'));
+</script>
+</body>
+</html>

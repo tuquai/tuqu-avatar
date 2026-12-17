@@ -1,0 +1,11 @@
+# Versions this service is tested with (tools/install.sh installs with -c this file). torch and
+# torchaudio come from the CUDA index first (TORCH_INDEX), so they are not pinned here.
+voxcpm==2.0.2
+fastapi==0.135.3
+uvicorn==0.44.0
+python-multipart==0.0.26
+soundfile==0.13.1
+numpy==2.2.6
+funasr==1.3.1
+modelscope==1.35.4
+huggingface_hub==1.10.1

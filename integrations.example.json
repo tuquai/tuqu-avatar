@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "mcp_servers": [
+    {
+      "name": "example-mcp",
+      "type": "http",
+      "url": "https://mcp.example.com/mcp",
+      "headers": {
+        "X-Api-Key": "${EXAMPLE_MCP_TOKEN}"
+      },
+      "enabled": false,
+      "timeout": 20
+    },
+    {
+      "name": "example-stdio",
+      "type": "stdio",
+      "command": [
+        "python",
+        "tools/example_mcp_server.py"
+      ],
+      "env": {
+        "EXAMPLE_TOKEN": "${EXAMPLE_MCP_TOKEN}"
+      },
+      "enabled": false,
+      "timeout": 30
+    }
+  ],
+  "skills": [
+    {
+      "name": "example-command-skill",
+      "type": "command",
+      "command": [
+        "python",
+        "tools/example_skill.py"
+      ],
+      "env": {
+        "EXAMPLE_TOKEN": "${EXAMPLE_SKILL_TOKEN}"
+      },
+      "enabled": false,
+      "timeout": 15,
+      "description": "示例：参数从 stdin 的 JSON 读，结果以 JSON 写到 stdout",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "example-http-skill",
+      "type": "http",
+      "url": "https://skills.example.com/example",
+      "headers": {
+        "X-Api-Key": "${EXAMPLE_SKILL_TOKEN}"
+      },
+      "enabled": false,
+      "timeout": 15,
+      "description": "示例：POST {\"name\", \"arguments\"}，返回 JSON"
+    },
+    {
+      "name": "service-hub",
+      "type": "command",
+      "command": [
+        "python3",
+        "tools/service_hub_skill.py"
+      ],
+      "env": {
+        "SERVICE_HUB_URL": "http://127.0.0.1:1234"
+      },
+      "token": "${SERVICE_HUB_TOKEN}",
+      "enabled": false,
+      "timeout": 15,
+      "description": "示例：本机 service-hub（REST 服务注册表）；桥 tools/service_hub_skill.py 负责列服务、启动、停止"
+    }
+  ]
+}

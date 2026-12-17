@@ -1,0 +1,1212 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图趣千颜 · 设置</title>
+<meta name="description" content="主播接管模式（API 或 Pi）、Pi 供应商认证与工具权限、大模型服务商与 API key、直播模型，以及 tuqu.ai 的 key。">
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #131209;
+  --panel: #181818;
+  --panel-2: #1F1F1F;
+  --line: #272727;
+  --line-hi: #313131;
+  --ink: #e7ebe3;
+  --dim: #8b948a;
+  --faint: #6b736c;
+  --signal: #c6f432;
+  --signal-ink: #10140a;
+  --bad: #ff8a80;
+  --ok: #4ade80;
+  --warn: #ffb020;
+  --body: "Noto Sans SC", "PingFang SC", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+  --ease: cubic-bezier(0.32, 0.72, 0, 1);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--body); font-size: 14px; line-height: 20px; }
+button, input, select, textarea { font: inherit; color: inherit; }
+a { color: var(--signal); }
+.skip { position: absolute; left: -999px; top: 8px; }
+.skip:focus { left: 16px; background: var(--panel); padding: 8px 12px; border-radius: 4px; }
+
+header { display: flex; align-items: center; gap: 16px; padding: 16px 24px; border: 1px solid var(--line); border-width: 0 0 1px; background: var(--panel); }
+header h1 { margin: 0; font-size: 16px; line-height: 24px; font-weight: 700; }
+
+main { max-width: 880px; margin: 0 auto; padding: 24px 16px 64px; display: flex; flex-direction: column; gap: 24px; }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 24px; }
+h2 { margin: 0 0 4px; font-size: 16px; line-height: 24px; font-weight: 700; text-wrap: balance; }
+.lead { margin: 0 0 16px; color: var(--dim); text-wrap: pretty; }
+.hint { color: var(--faint); font-size: 12px; line-height: 16px; text-wrap: pretty; }
+.hint.bad { color: var(--bad); }
+.hint.good { color: var(--ok); }
+.hint.busy { color: var(--signal); }
+
+.grid { display: grid; grid-template-columns: 140px 1fr; gap: 12px 16px; align-items: center; }
+@media (max-width: 640px) { .grid { grid-template-columns: 1fr; gap: 8px; } }
+.grid > label { color: var(--dim); }
+.line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-width: 0; }
+.line > input, .line > select { flex: 1; min-width: 160px; }
+.sub { grid-column: 2; margin-top: -4px; }
+.more { grid-column: 1 / -1; border-top: 1px solid var(--line); padding-top: 12px; }
+.more > summary { cursor: pointer; color: var(--dim); }
+.more > summary:hover { color: var(--ink); }
+.more .grid { margin-top: 12px; }
+.more h3.region { grid-column: 1 / -1; margin: 8px 0 0; font-size: 13px; color: var(--dim); font-weight: 600; }
+@media (max-width: 640px) { .sub { grid-column: 1; } }
+
+input, select, textarea {
+  background: var(--panel-2); border: 1px solid var(--line-hi); border-radius: 4px; padding: 8px 12px;
+  outline: none; transition: border-color 400ms var(--ease);
+}
+textarea { display: block; width: 100%; min-height: 120px; resize: vertical; line-height: 24px; }
+input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible { border-color: var(--signal); box-shadow: 0 0 0 2px #c6f43255; }
+input.mono { font-family: var(--mono); font-size: 12px; }
+button {
+  background: var(--panel-2); border: 1px solid var(--line-hi); border-radius: 4px; padding: 8px 12px;
+  cursor: pointer; font-weight: 500; white-space: nowrap; transition: all 400ms var(--ease);
+}
+button:hover { border-color: var(--dim); }
+button:active { transform: scale(0.98); }
+button:disabled { opacity: .4; cursor: not-allowed; }
+button.primary { background: var(--signal); border-color: var(--signal); color: var(--signal-ink); font-size: 16px; line-height: 24px; font-weight: 700; }
+.state { font-family: var(--mono); font-size: 12px; line-height: 16px; color: var(--faint); }
+.state.set { color: var(--ok); }
+
+.roles { display: flex; flex-direction: column; gap: 16px; }
+.group { margin: 8px 0 0; font-size: 12px; line-height: 16px; font-weight: 700; color: var(--dim); letter-spacing: .04em; }
+.role { border: 1px solid var(--line-hi); border-radius: 4px; padding: 16px; display: grid; grid-template-columns: 1fr 1fr 140px auto; gap: 8px; align-items: center; }
+.role h3 { grid-column: 1 / -1; margin: 0; font-size: 14px; line-height: 20px; font-weight: 500; }
+.role .hint { grid-column: 1 / -1; }
+.role .nothink { color: var(--faint); font-size: 12px; text-align: center; }
+@media (max-width: 640px) { .role { grid-template-columns: 1fr; } }
+
+.bar { position: sticky; bottom: 0; display: flex; gap: 12px; align-items: center; padding: 16px 0; background: var(--bg); }
+.skeleton { height: 40px; border-radius: 4px; background: var(--panel-2); }
+.hidden { display: none !important; }
+.fxcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; margin-top: 16px; }
+.fxcards:empty { display: none; }
+.fxc { border: 1px solid var(--line-hi); border-radius: 4px; padding: 8px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.fxc img, .fxc .noimg { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 2px; background: var(--panel-2); }
+.fxc b { font-size: 14px; line-height: 20px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fxc button { padding: 2px 8px; font-size: 12px; line-height: 16px; align-self: flex-start; }
+
+.mode-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-bottom: 16px; }
+@media (max-width: 640px) { .mode-grid { grid-template-columns: 1fr; } }
+.mode-card {
+  display: flex; align-items: flex-start; gap: 10px; padding: 14px 16px;
+  border: 1px solid var(--line-hi); border-radius: 6px; background: var(--panel-2);
+  cursor: pointer; transition: border-color 300ms var(--ease), box-shadow 300ms var(--ease);
+}
+.mode-card:hover { border-color: var(--dim); }
+.mode-card.on { border-color: var(--signal); box-shadow: inset 0 0 0 1px var(--signal); }
+.mode-card input[type="radio"] { margin: 3px 0 0; accent-color: var(--signal); flex: none; }
+.mode-card .mode-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.mode-card .mode-title { font-weight: 700; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mode-card.on .mode-title { color: var(--signal); }
+.mode-card .mode-desc { color: var(--dim); font-size: 12px; line-height: 18px; }
+
+.pi-divider { border: 0; border-top: 1px solid var(--line); margin: 20px 0; }
+.subhead { margin: 0 0 4px; font-size: 14px; line-height: 20px; font-weight: 700; color: var(--ink); }
+.pi-panel {
+  margin-top: 16px; padding: 16px; border: 1px solid var(--line-hi); border-radius: 6px;
+  background: var(--panel-2); display: flex; flex-direction: column; gap: 12px;
+}
+.pi-panel-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pi-panel-head .meta { font-family: var(--mono); font-size: 12px; color: var(--dim); }
+.pill {
+  display: inline-flex; align-items: center; gap: 6px; font-size: 12px; line-height: 16px;
+  padding: 2px 8px; border-radius: 99px; border: 1px solid var(--line-hi); color: var(--dim);
+  background: var(--panel);
+}
+.pill.ok { color: var(--ok); border-color: #4ade8066; }
+.pill.bad { color: var(--bad); border-color: #ff8a8066; }
+.pill.busy { color: var(--signal); border-color: #c6f43266; }
+.pill.warn { color: var(--warn); border-color: #ffb02066; }
+.routes { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 20px; }
+.routes th { text-align: left; font-weight: 500; color: var(--dim); padding: 0 12px 8px 0; }
+.routes td { padding: 8px 12px 8px 0; border-top: 1px solid var(--line); vertical-align: top; }
+.routes td:first-child { white-space: nowrap; color: var(--ink); }
+.routes .why { color: var(--dim); font-size: 12px; line-height: 16px; margin-top: 4px; }
+.login-box {
+  padding: 12px 14px; border: 1px dashed var(--line-hi); border-radius: 6px;
+  background: var(--panel); display: flex; flex-direction: column; gap: 10px;
+}
+.login-url {
+  font-family: var(--mono); font-size: 12px; word-break: break-all; color: var(--dim);
+}
+.device-code {
+  font-family: var(--mono); font-size: 20px; line-height: 28px; font-weight: 700;
+  letter-spacing: .12em; color: var(--signal); padding: 4px 10px;
+  background: var(--panel-2); border: 1px solid var(--line-hi); border-radius: 4px;
+}
+button.danger { border-color: #ff8a8066; color: var(--bad); }
+button.danger:hover { border-color: var(--bad); background: #ff8a8014; }
+
+.tool-list { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-top: 12px; }
+@media (max-width: 640px) { .tool-list { grid-template-columns: 1fr; } }
+.tool-item {
+  display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px;
+  border: 1px solid var(--line-hi); border-radius: 6px; background: var(--panel-2);
+  cursor: pointer; transition: border-color 300ms var(--ease);
+}
+.tool-item:hover { border-color: var(--dim); }
+.tool-item.on { border-color: #c6f43288; }
+.tool-item input[type="checkbox"] { margin: 3px 0 0; accent-color: var(--signal); flex: none; }
+.tool-item .tool-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.tool-item .tool-name { font-weight: 500; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.tool-item .tool-id { font-family: var(--mono); font-size: 11px; color: var(--faint); }
+.badge-risk {
+  font-size: 11px; line-height: 14px; padding: 1px 6px; border-radius: 99px;
+  color: var(--warn); border: 1px solid #ffb02066;
+}
+.hint.warn { color: var(--warn); }
+</style>
+</head>
+<body>
+<script src="/nav.js"></script>
+<script src="/llm.js"></script>
+<a class="skip" href="#main">跳到内容</a>
+<header>
+  <h1>设置</h1>
+</header>
+
+<main id="main">
+  <section aria-labelledby="h-quality">
+    <h2 id="h-quality">画质</h2>
+    <p class="lead">按这台机器的性能选。说话时卡顿、嘴型跟不上声音，就往下调一档。保存后，在预览页或个人助理页重新「连接」生效。下面的数字是在 RTX 4090 + i9-13900KF 上，主播一边合成语音一边说话时实测的。</p>
+    <div class="mode-grid" role="radiogroup" aria-label="画质" id="qualityCards">
+      <label class="mode-card" for="quality-high">
+        <input id="quality-high" type="radio" name="video_quality" value="high">
+        <span class="mode-body">
+          <span class="mode-title">高（推荐）</span>
+          <span class="mode-desc" id="quality-desc-high">口型每帧都渲染，嘴部还原皮肤细节，动作切换用 AI 补帧，视频码率 4000 kbps。口型每帧约用 29 ms 显卡时间（不能超过 40 ms，否则会卡），服务约占 2.2 个 CPU 核。</span>
+        </span>
+      </label>
+      <label class="mode-card" for="quality-medium">
+        <input id="quality-medium" type="radio" name="video_quality" value="medium">
+        <span class="mode-body">
+          <span class="mode-title">中</span>
+          <span class="mode-desc" id="quality-desc-medium">口型隔一帧渲染一次，显卡时间少约三分之一（每帧约 19 ms），嘴动得没那么顺；动作切换改为淡入淡出；码率最高 2500 kbps。CPU 和「高」差不多。</span>
+        </span>
+      </label>
+      <label class="mode-card" for="quality-low">
+        <input id="quality-low" type="radio" name="video_quality" value="low">
+        <span class="mode-body">
+          <span class="mode-title">低</span>
+          <span class="mode-desc" id="quality-desc-low">在「中」的基础上不还原嘴部皮肤细节，嘴部看起来更软，CPU 少一半（约 1.1 核）；码率最高 1500 kbps。</span>
+        </span>
+      </label>
+      <label class="mode-card" for="quality-off">
+        <input id="quality-off" type="radio" name="video_quality" value="off">
+        <span class="mode-body">
+          <span class="mode-title">关闭口型</span>
+          <span class="mode-desc" id="quality-desc-off">不运行口型模型：照常播放动作和声音，但嘴不跟着说话动。CPU 约 0.4 核，显卡只用来合成语音。</span>
+        </span>
+      </label>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-host-mode">
+    <h2 id="h-host-mode">主播接管模式与 Pi 设置</h2>
+    <p class="lead">决定直播间、预览页和个人助理里的主播对话是由现有大模型 API 接管，还是由 Pi Harness 接管。改动自动保存，下一句回复即生效。</p>
+
+    <div class="mode-grid" role="radiogroup" aria-label="主播接管模式">
+      <label class="mode-card" id="mode-card-api" for="host-mode-api">
+        <input id="host-mode-api" type="radio" name="host_mode" value="api">
+        <span class="mode-body">
+          <span class="mode-title">API 接管</span>
+          <span class="mode-desc">沿用下方「每件事用哪个模型」配置的大模型 API 供应商处理主播对话。</span>
+        </span>
+      </label>
+      <label class="mode-card" id="mode-card-pi" for="host-mode-pi">
+        <input id="host-mode-pi" type="radio" name="host_mode" value="pi">
+        <span class="mode-body">
+          <span class="mode-title">Pi 接管</span>
+          <span class="mode-desc">由 Pi Harness 接管主播对话，支持角色工作区、网络搜索、本地命令与文件工具扩展。</span>
+        </span>
+      </label>
+    </div>
+    <p class="hint" id="hostModeHint"></p>
+
+    <hr class="pi-divider">
+
+    <h3 class="subhead">Pi 供应商与模型</h3>
+    <p class="hint" style="margin: 0 0 12px;">订阅（OpenAI、Claude、GitHub Copilot、Kimi Code 等）用 Pi 自己的登录；用 API key 的服务商和下方「大模型的 API key」共用同一个 key。</p>
+    <div class="grid">
+      <label for="pi-provider">Pi 供应商</label>
+      <div class="line">
+        <select id="pi-provider" aria-label="Pi 供应商"></select>
+      </div>
+      <label for="pi-model">Pi 模型</label>
+      <div class="line">
+        <select id="pi-model-preset" aria-label="Pi 预设模型"></select>
+        <input id="pi-model" class="mono" type="text" autocomplete="off" spellcheck="false" aria-label="Pi 模型" placeholder="输入或选择模型名称">
+        <button type="button" id="btn-pi-models" data-nosave>获取模型列表</button>
+      </div>
+      <div class="sub hint" id="pi-models-hint" role="status"></div>
+    </div>
+
+    <div class="pi-panel hidden" id="pi-auth-openai" aria-label="订阅登录">
+      <div class="pi-panel-head">
+        <strong id="pi-sub-title">订阅登录状态</strong>
+        <span class="pill" id="pi-openai-pill">未登录</span>
+        <span class="meta" id="pi-openai-meta"></span>
+      </div>
+      <div class="hint" id="pi-openai-summary"></div>
+      <div class="line">
+        <button type="button" id="btn-pi-openai-device" title="页面上给出链接和验证码，任何设备的浏览器都能完成">用链接和验证码登录</button>
+        <button type="button" id="btn-pi-openai-browser" title="在运行主播程序的这台电脑上打开浏览器">在本机浏览器登录</button>
+        <button type="button" id="btn-pi-openai-check">检查登录状态</button>
+        <button type="button" class="danger hidden" id="btn-pi-openai-logout">退出登录</button>
+      </div>
+      <div class="login-box hidden" id="pi-openai-login-box">
+        <div class="line hidden" id="pi-openai-url-row">
+          <a id="pi-openai-auth-link" href="#" target="_blank" rel="noopener">打开授权页面</a>
+          <button type="button" id="btn-pi-copy-url">复制链接</button>
+        </div>
+        <div class="login-url hidden" id="pi-openai-auth-url-text"></div>
+        <div class="line hidden" id="pi-openai-code-row">
+          <span class="hint">一次性设备码：</span>
+          <span class="device-code" id="pi-openai-user-code"></span>
+          <button type="button" id="btn-pi-copy-code">复制代码</button>
+        </div>
+        <div class="hint" id="pi-openai-instructions"></div>
+        <div class="line">
+          <input id="pi-oauth-input" data-nosave class="mono" type="text" autocomplete="off" spellcheck="false"
+            aria-label="回调地址或授权码" placeholder="如果没有自动完成，粘贴页面显示的授权码或最终跳转地址">
+          <button type="button" id="btn-pi-openai-submit">提交回调</button>
+          <button type="button" id="btn-pi-openai-refresh">刷新状态</button>
+          <button type="button" class="danger" id="btn-pi-openai-cancel">取消登录</button>
+        </div>
+      </div>
+      <div class="hint" id="pi-auth-msg-openai" role="status"></div>
+    </div>
+
+    <div class="pi-panel hidden" id="pi-auth-deepseek" aria-label="API key">
+      <div class="pi-panel-head">
+        <strong id="pi-key-title">API Key 认证状态</strong>
+        <span class="pill" id="pi-deepseek-pill">未配置</span>
+        <span class="meta" id="pi-deepseek-meta"></span>
+      </div>
+      <div class="hint" id="pi-deepseek-summary"></div>
+      <div class="line">
+        <input id="pi-deepseek-key" class="mono" type="password" autocomplete="off"
+          aria-label="Pi 服务商的 API key" placeholder="输入新的 API key（留空表示不改）">
+        <button type="button" id="btn-pi-deepseek-check">校验 Key</button>
+        <button type="button" class="danger hidden" id="btn-pi-deepseek-clear" title="删除保存的 key">删除</button>
+      </div>
+      <div class="hint" id="pi-key-share">与下方「大模型的 API key」共用同一个 key；留空提交不修改现有 key，旧 key 不会以明文回填。</div>
+      <div class="hint" id="pi-auth-msg-deepseek" role="status"></div>
+    </div>
+
+    <hr class="pi-divider">
+
+    <h3 class="subhead">Pi 工具权限</h3>
+    <p class="hint" style="margin: 0;">以下权限仅在「Pi 接管」时生效，可逐项独立开关。关闭后由服务端直接拒绝调用；本地命令执行即使开启仍受黑名单和危险命令审批守卫约束。</p>
+    <div class="tool-list" id="pi-tools"><div class="skeleton"></div><div class="skeleton"></div></div>
+  </section>
+
+  <section aria-labelledby="h-keys">
+    <h2 id="h-keys">大模型的 API key</h2>
+    <p class="lead">只存在本机的 data/settings.json，页面上只显示开头和结尾几位。留空表示不改。</p>
+    <div class="grid" id="keys"><div class="skeleton"></div><div class="skeleton"></div></div>
+  </section>
+
+  <section aria-labelledby="h-roles">
+    <h2 id="h-roles">每件事用哪个模型</h2>
+    <p class="lead">选择所有主播共用的直播模型。直播回复要求快，建议关闭思考。DeepSeek 只分开和关，OpenAI 按档位思考，Gemini 没有思考设置。</p>
+    <div class="roles" id="roles"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>
+  </section>
+
+  <section aria-labelledby="h-routes">
+    <h2 id="h-routes">现在每件事走哪条路</h2>
+    <p class="lead">按上面保存的设置算出来的。选了 Pi 接管时，每件事都先走 Pi（Pi 的模型看不了图时，看画面走 API）。直播中 Pi 出错会自动改走 API；你在页面上发起的任务（角色档案、照稿编排等）会先问你要不要改用按次计费的 API。</p>
+    <table class="routes"><thead><tr><th scope="col">功能</th><th scope="col">状态</th><th scope="col">先走</th><th scope="col">备用</th></tr></thead>
+      <tbody id="routes"><tr><td colspan="4"><div class="skeleton"></div></td></tr></tbody></table>
+  </section>
+
+  <section aria-labelledby="h-block">
+    <h2 id="h-block">屏蔽词</h2>
+    <p class="lead">观众的话里有这些词，主播不做任何反应；主播自己的回复里出现，会换成“那个”，剩下没几个字就整句不说。一行一个，所有主播共用，你让主播照读的文字不受影响。</p>
+    <textarea id="blockWords" rows="5" spellcheck="false" autocomplete="off" aria-label="屏蔽词" placeholder="一行一个词"></textarea>
+    <p class="hint" id="blockEnv"></p>
+  </section>
+
+  <section aria-labelledby="h-tuqu">
+    <h2 id="h-tuqu">tuqu.ai（聊天作图）</h2>
+    <p class="lead">从图趣在线导入的主播可在聊天时调用图趣作图，消耗对应积分。自行导入的本地素材不支持聊天作图。<a href="https://tuqu.ai/avatar/studio" target="_blank" rel="noopener">在线制作主播 ↗</a></p>
+    <div class="grid">
+      <label for="key-tuqu">tuqu API key</label>
+      <div class="line">
+        <input id="key-tuqu" class="mono" type="password" autocomplete="off" placeholder="tuqu_sk_…">
+        <span class="state" id="state-tuqu"></span>
+      </div>
+      <div class="sub hint">还没有账号：<a id="tuquSignup" href="https://tuqu.ai/login?mode=register" target="_blank" rel="noopener">注册 tuqu.ai</a>，
+        然后在 <a id="tuquKeys" href="https://tuqu.ai/keys" target="_blank" rel="noopener">tuqu.ai/keys</a> 创建一个<b>完整权限</b>的 key，粘贴到这里。</div>
+    </div>
+  </section>
+
+  <div class="bar">
+    <span class="hint" id="saveMsg" role="status">改动会自动保存：选项改了就存，文字填完点到别处就存。</span>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let cfg = null;
+const models = {};  // provider -> models fetched with its key
+let authPollTimer = null;
+let authPollInFlight = false;
+
+const DEFAULT_PI_PROVIDERS = {
+  deepseek: { name: 'DeepSeek API', auth_type: 'api_key', models: ['deepseek-flash', 'deepseek-v4-pro', 'deepseek-chat', 'deepseek-reasoner'] },
+  'openai-codex': { name: 'OpenAI 订阅', auth_type: 'subscription', models: ['gpt-6-sol', 'gpt-6.1-terra', 'gpt-5.6-terra'] },
+};
+const DEFAULT_PI_TOOLS = [
+  { id: 'web_search', name: '网络搜索', hint: '允许 Pi 通过 SearXNG 搜索实时网络信息。', dangerous: false },
+  { id: 'bash', name: '本地命令执行', hint: '允许 Pi 执行本机 shell 命令（仍受命令黑名单与审批守卫约束）。', dangerous: true },
+];
+const SOURCE_LABEL = { settings: '来自设置', env: '来自环境变量', pi_auth: '来自 Pi 凭据' };
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({ code: -1, msg: `HTTP ${r.status}` }));
+  if (j.code !== 0) throw new Error(j.msg || `HTTP ${r.status}`);
+  return j.data;
+}
+const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const safeHttpUrl = (u) => {
+  const s = String(u ?? '').trim();
+  return /^https?:\/\//i.test(s) ? s : '';
+};
+function msg(el, text, kind = '') {  // the hint keeps its own classes (a key's hint is .sub: its grid column)
+  el.textContent = text;
+  el.classList.remove('bad', 'good', 'busy', 'warn');
+  if (kind) el.classList.add(kind);
+}
+function setPill(el, text, kind = '') {
+  el.textContent = text;
+  el.className = 'pill' + (kind ? ' ' + kind : '');
+}
+function formatEpochMs(ms) {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms <= 0) return '';
+  try {
+    return new Date(ms).toLocaleString('zh-CN', { hour12: false });
+  } catch { return ''; }
+}
+async function copyText(text, hintEl, label) {
+  if (!text) return;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      msg(hintEl, `已复制${label}。`, 'good');
+      return;
+    }
+  } catch {}
+  msg(hintEl, `浏览器不支持自动复制，请手动复制${label}。`, 'warn');
+}
+function keyState(name) {
+  const k = cfg.keys[name];
+  if (!k) return '未设置';
+  return !k.set ? '未设置' : `${k.masked}${k.from === 'env' ? '（来自 .env）' : ''}`;
+}
+
+function piProvidersMap() {
+  return (cfg && cfg.pi_providers && Object.keys(cfg.pi_providers).length) ? cfg.pi_providers : DEFAULT_PI_PROVIDERS;
+}
+function piToolsList() {
+  return (cfg && Array.isArray(cfg.pi_tools) && cfg.pi_tools.length) ? cfg.pi_tools : DEFAULT_PI_TOOLS;
+}
+const piModels = {};  // Pi provider -> models Pi listed for it
+function piModelPresets(provider) {
+  const spec = piProvidersMap()[provider];
+  const base = spec && Array.isArray(spec.models) ? spec.models : [];
+  const listed = piModels[provider] || [];
+  // DeepSeek's own /models, fetched in the keys section, are DeepSeek's Pi models too
+  const fetched = provider === 'deepseek' && Array.isArray(models.deepseek) ? models.deepseek : [];
+  return [...new Set([...base, ...listed, ...fetched].filter(Boolean))];
+}
+function piSpec(provider = $('pi-provider').value || cfg?.pi?.provider) {
+  return piProvidersMap()[provider] || {};
+}
+// The settings key the chosen Pi provider uses ("" for a subscription without one).
+function piKeyName() { return piSpec().key ?? (($('pi-provider').value || '') === 'deepseek' ? 'deepseek' : ''); }
+function selectedQuality() {
+  const checked = document.querySelector('input[name="video_quality"]:checked');
+  return checked ? checked.value : ((cfg && cfg.video_quality) || 'high');
+}
+function updateQualityCards() {
+  const q = selectedQuality();
+  for (const input of document.querySelectorAll('input[name="video_quality"]')) {
+    input.closest('.mode-card').classList.toggle('on', input.value === q);
+  }
+}
+function renderQuality() {
+  const q = (cfg && cfg.video_quality) || 'high';
+  for (const input of document.querySelectorAll('input[name="video_quality"]')) input.checked = input.value === q;
+  updateQualityCards();
+}
+function selectedHostMode() {
+  const checked = document.querySelector('input[name="host_mode"]:checked');
+  return checked ? checked.value : ((cfg && cfg.host_mode) || 'api');
+}
+function updateModeCards() {
+  const mode = selectedHostMode();
+  $('mode-card-api').classList.toggle('on', mode === 'api');
+  $('mode-card-pi').classList.toggle('on', mode === 'pi');
+  updateHostModeHint();
+}
+function updateHostModeHint() {
+  const el = $('hostModeHint');
+  const mode = selectedHostMode();
+  const provider = $('pi-provider').value || (cfg?.pi?.provider) || 'deepseek';
+  const authInfo = cfg?.pi_auth?.providers?.[provider];
+  if (mode === 'pi') {
+    if (authInfo && !authInfo.ready) {
+      msg(el, `当前已选「Pi 接管」，但 ${piProvidersMap()[provider]?.name || provider} 尚未认证就绪：${authInfo.message || '请先完成下方认证。'}`, 'warn');
+    } else {
+      msg(el, `主播对话将由 Pi 接管（当前所选供应商：${piProvidersMap()[provider]?.name || provider}）。`, 'good');
+    }
+  } else {
+    msg(el, '当前为「API 接管」，主播对话使用下方「每件事用哪个模型 → 直播回复」配置的模型。', '');
+  }
+}
+
+function renderPiModelPresets(provider, currentModel) {
+  const presets = piModelPresets(provider);
+  const presetSel = $('pi-model-preset');
+  const opts = presets.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`);
+  opts.push('<option value="__custom__">自定义模型…</option>');
+  presetSel.innerHTML = opts.join('');
+  presetSel.value = presets.includes(currentModel) ? currentModel : '__custom__';
+}
+
+function renderPiTools() {
+  const savedTools = (cfg && cfg.pi && cfg.pi.tools) || {};
+  const list = piToolsList();
+  $('pi-tools').innerHTML = list.map((tool) => {
+    const enabled = Boolean(savedTools[tool.id]);
+    return `<label class="tool-item${enabled ? ' on' : ''}" for="pi-tool-${esc(tool.id)}">
+      <input id="pi-tool-${esc(tool.id)}" type="checkbox" data-pi-tool="${esc(tool.id)}"${enabled ? ' checked' : ''}>
+      <span class="tool-body">
+        <span class="tool-name">
+          <span>${esc(tool.name)}</span>
+          <span class="tool-id">${esc(tool.id)}</span>
+          ${tool.dangerous ? '<span class="badge-risk">高权限</span>' : ''}
+        </span>
+        <span class="hint">${esc(tool.hint || '')}</span>
+      </span>
+    </label>`;
+  }).join('');
+  for (const box of $('pi-tools').querySelectorAll('input[data-pi-tool]')) {
+    box.onchange = () => {
+      box.closest('.tool-item').classList.toggle('on', box.checked);
+    };
+  }
+}
+
+function renderPiAuth() {
+  const provider = $('pi-provider').value || cfg?.pi?.provider || 'deepseek';
+  const spec = piSpec(provider);
+  const brand = spec.brand || spec.name || provider;
+  const isSub = spec.auth_type === 'subscription';
+  const keyName = piKeyName();
+  $('pi-auth-openai').classList.toggle('hidden', !isSub);
+  $('pi-auth-deepseek').classList.toggle('hidden', !keyName);
+  $('pi-sub-title').textContent = `${brand} 订阅登录状态`;
+  $('pi-key-title').textContent = isSub ? `或者用 ${brand} API Key` : `${brand} API Key 认证状态`;
+  $('pi-deepseek-key').placeholder = `输入新的 ${brand} API key（留空表示不改）`;
+  const keyRow = keyName && cfg?.providers?.[keyName];
+  $('pi-key-share').textContent = keyRow
+    ? `与下方「大模型的 API key → ${keyRow.name}」共用同一个 key 和接口地址；留空提交不修改现有 key，旧 key 不会以明文回填。`
+    : '留空提交不修改现有 key，旧 key 不会以明文回填。';
+
+  const auth = cfg?.pi_auth || {};
+  const providersAuth = auth.providers || {};
+  // a login under way for another provider is not shown here
+  const login = auth.login?.provider === provider ? auth.login : {};
+  const oai = isSub ? (providersAuth[provider] || {}) : {};
+
+  // OpenAI subscription status & login controls
+  const viaKey = oai.auth_type === 'api_key';  // ready with its key, not signed in
+  const oaiStatus = viaKey ? 'not_ready' : (oai.status || 'not_ready');
+  if (oaiStatus === 'ready') {
+    setPill($('pi-openai-pill'), '已登录', 'ok');
+  } else if (oaiStatus === 'logging_in') {
+    setPill($('pi-openai-pill'), '登录中', 'busy');
+  } else if (oaiStatus === 'expired') {
+    setPill($('pi-openai-pill'), '已过期', 'bad');
+  } else if (oaiStatus === 'invalid') {
+    setPill($('pi-openai-pill'), '凭据异常', 'bad');
+  } else {
+    setPill($('pi-openai-pill'), '未登录', '');
+  }
+  const oaiMetaParts = [];
+  if (oai.account_id) oaiMetaParts.push(`账号 ${oai.account_id}`);
+  if (oai.expires_at) {
+    const t = formatEpochMs(oai.expires_at);
+    if (t) oaiMetaParts.push(oai.expired ? `已到期 ${t}` : `有效期至 ${t}`);
+  }
+  $('pi-openai-meta').textContent = oaiMetaParts.join(' · ');
+  msg($('pi-openai-summary'), oai.message || `尚未登录 ${brand} 订阅，请通过 Pi 订阅登录完成授权。`,
+    oai.ready ? 'good' : (oaiStatus === 'invalid' || oaiStatus === 'expired' ? 'bad' : (oaiStatus === 'logging_in' ? 'busy' : '')));
+
+  const canLogout = !viaKey && Boolean(oai.ready || oai.source === 'pi_auth' || oaiStatus === 'expired' || oaiStatus === 'invalid');
+  $('btn-pi-openai-logout').classList.toggle('hidden', !canLogout);
+
+  const isPending = login.state === 'pending';
+  $('pi-openai-login-box').classList.toggle('hidden', !isPending);
+  if (isPending) {
+    const authUrl = safeHttpUrl(login.auth_url || login.verification_uri);
+    $('pi-openai-url-row').classList.toggle('hidden', !authUrl);
+    $('pi-openai-auth-url-text').classList.toggle('hidden', !authUrl);
+    if (authUrl) {
+      $('pi-openai-auth-link').href = authUrl;
+      $('pi-openai-auth-url-text').textContent = authUrl;
+    }
+    const userCode = String(login.user_code || '').trim();
+    $('pi-openai-code-row').classList.toggle('hidden', !userCode);
+    $('pi-openai-user-code').textContent = userCode;
+    $('pi-openai-instructions').textContent = login.instructions || `正在等待 ${brand} 订阅登录信息…`;
+    startAuthPoll();
+  } else {
+    stopAuthPoll();
+  }
+
+  // API key status: the provider's own when it runs on a key, else the saved key's
+  const keyInfo = cfg?.keys?.[keyName] || {};
+  const ds = !isSub ? (providersAuth[provider] || {}) : (viaKey ? oai : {});
+  const dsStatus = ds.status || (keyInfo.set ? 'ready' : 'not_ready');
+  if (dsStatus === 'ready') {
+    setPill($('pi-deepseek-pill'), '已配置', 'ok');
+  } else if (dsStatus === 'invalid') {
+    setPill($('pi-deepseek-pill'), '校验失败', 'bad');
+  } else {
+    setPill($('pi-deepseek-pill'), '未配置', '');
+  }
+  const dsMetaParts = [];
+  const dsMasked = ds.masked || keyInfo.masked || '';
+  const dsSource = ds.source || keyInfo.from || '';
+  if (dsMasked) dsMetaParts.push(dsMasked);
+  if (dsSource && SOURCE_LABEL[dsSource]) dsMetaParts.push(SOURCE_LABEL[dsSource]);
+  $('pi-deepseek-meta').textContent = dsMetaParts.join(' · ');
+  msg($('pi-deepseek-summary'),
+    ds.message || (keyInfo.set ? `已配置 ${brand} API Key。` : `未配置 ${brand} API Key，请先填写 API Key 或设置 ${spec.env || '环境变量'}。`),
+    ds.ready ? 'good' : (dsStatus === 'invalid' ? 'bad' : ''));
+  $('btn-pi-deepseek-clear').classList.toggle('hidden', keyInfo.from !== 'settings');
+
+  updateHostModeHint();
+}
+
+function renderHostAndPi({ clearKeyInput = true } = {}) {
+  const mode = (cfg && cfg.host_mode === 'pi') ? 'pi' : 'api';
+  $('host-mode-api').checked = mode === 'api';
+  $('host-mode-pi').checked = mode === 'pi';
+
+  const providers = piProvidersMap();
+  const pi = (cfg && cfg.pi) || { provider: 'deepseek', model: 'deepseek-flash', tools: {} };
+  const activeProvider = providers[pi.provider] ? pi.provider : Object.keys(providers)[0];
+  const sorted = Object.entries(providers).sort(([, a], [, b]) => (a.order ?? 0) - (b.order ?? 0));
+  const option = ([id, spec]) => `<option value="${esc(id)}"${id === activeProvider ? ' selected' : ''}>${esc(spec.name)}</option>`;
+  const group = (label, type) => {
+    const list = sorted.filter(([, spec]) => spec.auth_type === type);
+    return list.length ? `<optgroup label="${label}">${list.map(option).join('')}</optgroup>` : '';
+  };
+  $('pi-provider').innerHTML = group('订阅登录', 'subscription') + group('API key', 'api_key');
+  $('pi-provider').value = activeProvider;
+
+  const modelValue = pi.model || piModelPresets(activeProvider)[0] || '';
+  $('pi-model').value = modelValue;
+  renderPiModelPresets(activeProvider, modelValue);
+
+  if (clearKeyInput) $('pi-deepseek-key').value = '';
+
+  renderPiTools();
+  renderPiAuth();
+  updateModeCards();
+}
+
+function startAuthPoll() {
+  if (authPollTimer) return;
+  authPollTimer = setInterval(async () => {
+    if (authPollInFlight || !cfg) return;
+    authPollInFlight = true;
+    try {
+      const prevState = cfg?.pi_auth?.login?.state;
+      const d = await api('/api/settings/pi/auth');
+      cfg.pi_auth = d;
+      renderPiAuth();
+      const nextState = d?.login?.state;
+      if (prevState === 'pending' && nextState && nextState !== 'pending') {
+        if (nextState === 'succeeded') {
+          msg($('pi-auth-msg-openai'), '订阅登录成功。', 'good');
+        } else if (nextState === 'failed') {
+          msg($('pi-auth-msg-openai'), d.login.error || '订阅登录失败。', 'bad');
+        } else if (nextState === 'cancelled') {
+          msg($('pi-auth-msg-openai'), '已取消订阅登录。', '');
+        }
+      }
+    } catch {
+      // ignore transient poll failures; user can manually refresh
+    } finally {
+      authPollInFlight = false;
+    }
+  }, 2500);
+}
+function stopAuthPoll() {
+  if (authPollTimer) {
+    clearInterval(authPollTimer);
+    authPollTimer = null;
+  }
+}
+window.addEventListener('beforeunload', stopAuthPoll);
+
+// The Pi key box and the same provider's box in the keys section hold one key.
+function syncPiKeyFrom(sourceId) {
+  const keyName = piKeyName();
+  if (!keyName) return;
+  const src = $(sourceId);
+  const dst = $(sourceId === 'pi-deepseek-key' ? 'key-' + keyName : 'pi-deepseek-key');
+  if (src && dst && dst.value !== src.value) dst.value = src.value;
+}
+
+function setOpenAiButtonsDisabled(disabled) {
+  for (const id of ['btn-pi-openai-browser', 'btn-pi-openai-device', 'btn-pi-openai-check', 'btn-pi-openai-logout', 'btn-pi-openai-submit', 'btn-pi-openai-refresh', 'btn-pi-openai-cancel']) {
+    const el = $(id);
+    if (el) el.disabled = disabled;
+  }
+}
+
+async function startOpenAiLogin(method) {
+  const hint = $('pi-auth-msg-openai');
+  const provider = $('pi-provider').value;
+  const brand = piSpec(provider).brand || provider;
+  setOpenAiButtonsDisabled(true);
+  msg(hint, method === 'device_code' ? '正在申请登录链接…' : `正在启动 ${brand} 订阅登录…`, 'busy');
+  try {
+    const d = await api('/api/settings/pi/auth/login', { provider, method });
+    cfg.pi_auth = d;
+    renderPiAuth();
+    if (d?.login?.state === 'succeeded') {
+      msg(hint, `${brand} 订阅登录成功。`, 'good');
+      renderRoutes();
+    } else if (d?.login?.user_code) {
+      msg(hint, '请在浏览器打开验证链接并输入一次性代码完成授权。', 'busy');
+    } else {
+      msg(hint, '已生成授权链接，请点击打开并在浏览器完成授权。', 'busy');
+    }
+  } catch (e) {
+    msg(hint, '登录启动失败：' + e.message, 'bad');
+  } finally {
+    setOpenAiButtonsDisabled(false);
+  }
+}
+
+async function submitOpenAiLogin() {
+  const hint = $('pi-auth-msg-openai');
+  const input = $('pi-oauth-input').value.trim();
+  if (!input) {
+    msg(hint, '请先粘贴浏览器回调地址或授权码。', 'bad');
+    return;
+  }
+  setOpenAiButtonsDisabled(true);
+  msg(hint, '正在提交授权信息…', 'busy');
+  try {
+    const d = await api('/api/settings/pi/auth/submit', { input });
+    $('pi-oauth-input').value = '';
+    cfg.pi_auth = d;
+    renderPiAuth();
+    if (d?.login?.state === 'succeeded' || d?.providers?.[$('pi-provider').value]?.ready) {
+      msg(hint, '订阅登录成功。', 'good');
+      renderRoutes();
+    } else if (d?.login?.state === 'pending') {
+      msg(hint, '已提交，正在等待登录完成…', 'busy');
+    } else {
+      msg(hint, d?.login?.error || '登录状态已更新。', d?.login?.error ? 'bad' : '');
+    }
+  } catch (e) {
+    msg(hint, '提交失败：' + e.message, 'bad');
+  } finally {
+    setOpenAiButtonsDisabled(false);
+  }
+}
+
+async function refreshPiAuth(showNotice = false) {
+  const hint = $('pi-auth-msg-openai');
+  if (showNotice) msg(hint, '正在刷新登录状态…', 'busy');
+  try {
+    const d = await api('/api/settings/pi/auth');
+    cfg.pi_auth = d;
+    renderPiAuth();
+    if (showNotice) {
+      const oai = d?.providers?.[$('pi-provider').value];
+      msg(hint, oai?.message || '已刷新状态。', oai?.ready ? 'good' : (oai?.error ? 'bad' : ''));
+    }
+  } catch (e) {
+    if (showNotice) msg(hint, '刷新失败：' + e.message, 'bad');
+  }
+}
+
+async function cancelOpenAiLogin() {
+  const hint = $('pi-auth-msg-openai');
+  setOpenAiButtonsDisabled(true);
+  msg(hint, '正在取消登录…', 'busy');
+  try {
+    const d = await api('/api/settings/pi/auth/cancel', {});
+    $('pi-oauth-input').value = '';
+    cfg.pi_auth = d;
+    renderPiAuth();
+    msg(hint, '已取消订阅登录。', '');
+  } catch (e) {
+    msg(hint, '取消失败：' + e.message, 'bad');
+  } finally {
+    setOpenAiButtonsDisabled(false);
+  }
+}
+
+async function logoutOpenAi() {
+  const hint = $('pi-auth-msg-openai');
+  setOpenAiButtonsDisabled(true);
+  msg(hint, '正在退出登录…', 'busy');
+  try {
+    const d = await api('/api/settings/pi/auth/logout', { provider: $('pi-provider').value });
+    $('pi-oauth-input').value = '';
+    cfg.pi_auth = d;
+    renderPiAuth();
+    msg(hint, '已退出订阅登录。', 'good');
+  } catch (e) {
+    msg(hint, '退出失败：' + e.message, 'bad');
+  } finally {
+    setOpenAiButtonsDisabled(false);
+  }
+}
+
+// panel: 'key' checks the API key, 'subscription' the login
+async function checkPiAuth(panel) {
+  const provider = $('pi-provider').value;
+  const brand = piSpec(provider).brand || provider;
+  const isKey = panel === 'key';
+  const hint = $(isKey ? 'pi-auth-msg-deepseek' : 'pi-auth-msg-openai');
+  const btn = $(isKey ? 'btn-pi-deepseek-check' : 'btn-pi-openai-check');
+  btn.disabled = true;
+  msg(hint, isKey ? `正在校验 ${brand} API Key…` : `正在检查 ${brand} 订阅认证状态…`, 'busy');
+  try {
+    const body = { provider };
+    let hasUnsavedKey = false;
+    if (isKey) {
+      const keyName = piKeyName();
+      const k = $('pi-deepseek-key').value.trim();
+      const u = $('url-' + keyName) ? $('url-' + keyName).value.trim() : '';
+      if (k) { body.key = k; hasUnsavedKey = true; }
+      if (u) body.base_url = u;
+      body.verify_remote = true;
+    } else {
+      body.refresh = true;
+    }
+    const d = await api('/api/settings/pi/auth/check', body);
+    cfg.pi_auth = d;
+    renderPiAuth();
+    const chk = d.check || {};
+    if (chk.ready) {
+      msg(hint, (chk.message || '认证有效。') + (hasUnsavedKey ? '（填完点到别处就会保存）' : ''), 'good');
+    } else {
+      msg(hint, chk.message || '认证未就绪。', 'bad');
+    }
+  } catch (e) {
+    msg(hint, '检查失败：' + e.message, 'bad');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// One provider's key, address and model-list rows in the keys grid.
+function keyRows(p, info) {
+  const custom = !info.base_url;
+  const where = custom
+    ? '填你的 OpenAI 兼容接口地址（例如 Ollama 的 http://127.0.0.1:11434/v1）。本地服务不校验 key，随便填一个即可'
+    : `在 <a href="${esc(info.keys_url)}" target="_blank" rel="noopener">${esc(new URL(info.keys_url).host)}</a> 创建 key；用代理或兼容网关时填上面的接口地址`;
+  const models = info.compatible ? '。模型可点「获取模型列表」，或在下方直接输入模型名' : '';
+  return `
+    <label for="key-${p}">${esc(info.name)}</label>
+    <div class="line">
+      <input id="key-${p}" class="mono" type="password" autocomplete="off" placeholder="sk-…">
+      <span class="state${cfg.keys[p].set ? ' set' : ''}" id="state-${p}">${esc(keyState(p))}</span>
+      ${cfg.keys[p].from === 'settings' ? `<button data-clear="${p}" title="删除保存的 key">删除</button>` : ''}
+      <button data-models="${p}">获取模型列表</button>
+    </div>
+    <div class="sub line">
+      <input id="url-${p}" class="mono" type="url" autocomplete="off" spellcheck="false"
+        aria-label="${esc(info.name)} 接口地址" placeholder="${custom ? '接口地址（必填）' : '接口地址，默认 ' + esc(info.base_url)}"
+        value="${cfg.base_urls[p] !== info.base_url ? esc(cfg.base_urls[p]) : ''}">
+    </div>
+    <div class="sub hint" id="hint-${p}">${where}${info.vision ? '；可以看图（人设设计会看角色图）' : '；只读文字（人设设计看不到角色图，只按你写的说明）'}${models}</div>`;
+}
+
+const MAIN_PROVIDERS = ['deepseek', 'openai', 'gemini'];
+const REGIONS = ['国内', '海外', '自定义'];
+
+function renderKeys() {
+  const pendingPiKey = $('pi-deepseek-key') ? $('pi-deepseek-key').value : '';
+  // the usual three and any provider with a key stay in view; the rest fold away by region
+  const all = Object.entries(cfg.providers).sort(([, a], [, b]) => a.order - b.order);
+  const shown = all.filter(([p]) => MAIN_PROVIDERS.includes(p) || cfg.keys[p].set);
+  const folded = all.filter(([p]) => !shown.some(([q]) => q === p));
+  $('keys').innerHTML = shown.map(([p, info]) => keyRows(p, info)).join('') + (folded.length ? `
+    <details class="more">
+      <summary>更多服务商（${folded.length} 家：通义千问、Kimi、智谱、豆包、Claude、OpenRouter 等）</summary>
+      <div class="grid">${REGIONS.map((region) => {
+        const list = folded.filter(([, info]) => info.region === region);
+        return list.length ? `<h3 class="region">${region}</h3>` + list.map(([p, info]) => keyRows(p, info)).join('') : '';
+      }).join('')}</div>
+    </details>` : '');
+  for (const b of $('keys').querySelectorAll('[data-models]')) b.onclick = () => fetchModels(b.dataset.models);
+  for (const b of $('keys').querySelectorAll('[data-clear]')) b.onclick = () => save({ keys: { [b.dataset.clear]: null } });
+  const piKeyInput = piKeyName() && $('key-' + piKeyName());
+  if (piKeyInput && pendingPiKey) piKeyInput.value = pendingPiKey;
+  for (const input of $('keys').querySelectorAll('input[id^="key-"]')) {
+    input.oninput = () => { if (input.id === 'key-' + piKeyName()) syncPiKeyFrom(input.id); };
+  }
+  const t = $('state-tuqu');
+  t.textContent = keyState('tuqu'); t.className = 'state' + (cfg.keys.tuqu.set ? ' set' : '');
+  $('key-tuqu').value = '';
+  $('tuquSignup').href = cfg.tuqu.signup_url; $('tuquKeys').href = cfg.tuqu.keys_url;
+}
+
+const GROUP_NAMES = { live: '直播' };
+const THINK_LABEL = { off: '不思考', low: '思考：低', medium: '思考：中', high: '思考：高' };
+// the providers and known models that can do the role (looking at the camera needs one that sees)
+const canDo = (role, provider, model) => {
+  const need = cfg.needs[role];
+  return !(need && !cfg.providers[provider][need]) && !(cfg.not_for[model] || []).includes(role);
+};
+// The model is typed or picked from the known names: compatible providers list none until their
+// models are fetched, and some have no model list at all.
+function modelOptions(role, provider, current) {
+  const list = [...new Set([...(models[provider] || cfg.providers[provider].models), current].filter(Boolean))]
+    .filter((m) => m === current || canDo(role, provider, m));
+  return list.map((m) => `<option value="${esc(m)}"></option>`).join('');
+}
+function setModels(box, provider, value) {
+  const input = box.querySelector('[data-f="model"]');
+  box.querySelector('datalist').innerHTML = modelOptions(box.dataset.role, provider, value);
+  input.value = value || '';
+  input.placeholder = cfg.providers[provider].compatible ? '输入模型名，或先获取模型列表' : '选择或输入模型';
+}
+function thinkingControl(role, provider, current) {
+  const levels = cfg.thinking_roles.includes(role) ? cfg.providers[provider].thinking : [];
+  if (!levels.length) {
+    const why = cfg.thinking_roles.includes(role) ? '没有思考设置' : '不思考（要快）';
+    return `<span class="nothink" data-f="thinking" data-value="off">${why}</span>`;
+  }
+  const label = (t) => (levels.length === 2 && t !== 'off') ? '思考' : THINK_LABEL[t];  // DeepSeek: on or off
+  const value = levels.includes(current) ? current : (current !== 'off' && levels.includes('high') ? 'high' : 'off');
+  return `<select data-f="thinking" aria-label="${esc(cfg.role_names[role])}：思考">${levels.map((t) =>
+    `<option value="${t}" ${t === value ? 'selected' : ''}>${label(t)}</option>`).join('')}</select>`;
+}
+function roleBox(role) {
+  const r = cfg.roles[role], name = cfg.role_names[role];
+  // the current provider and those with a key: picking one without a key would only fail
+  const providers = Object.entries(cfg.providers).sort(([, a], [, b]) => a.order - b.order)
+    .filter(([p]) => canDo(role, p, '') && (p === r.provider || cfg.keys[p].set || MAIN_PROVIDERS.includes(p)));
+  return `<div class="role" data-role="${role}">
+      <h3>${esc(name)}</h3>
+      <select data-f="provider" aria-label="${esc(name)}：服务商">${providers.map(([p, i]) =>
+        `<option value="${p}" ${p === r.provider ? 'selected' : ''}>${esc(i.name)}</option>`).join('')}</select>
+      <input data-f="model" class="mono" list="models-${role}" autocomplete="off" spellcheck="false"
+        aria-label="${esc(name)}：模型" value="${esc(r.model)}">
+      <datalist id="models-${role}">${modelOptions(role, r.provider, r.model)}</datalist>
+      <span data-slot="thinking">${thinkingControl(role, r.provider, r.thinking)}</span>
+      <button data-test="${role}">试一下</button>
+      <div class="hint" id="test-${role}">${esc(cfg.role_hints[role])}</div>
+    </div>`;
+}
+function renderRoles() {
+  $('roles').innerHTML = Object.entries(cfg.role_groups).map(([group, roles]) =>
+    `<h3 class="group">${GROUP_NAMES[group]}</h3>` + roles.map(roleBox).join('')).join('');
+  for (const el of $('roles').querySelectorAll('[data-f="provider"]')) {
+    el.onchange = () => {
+      const p = el.value, box = el.closest('.role'), role = box.dataset.role;
+      const first = (models[p] || cfg.providers[p].models).find((m) => canDo(role, p, m));
+      setModels(box, p, first);
+      const t = box.querySelector('[data-f="thinking"]');
+      box.querySelector('[data-slot="thinking"]').innerHTML = thinkingControl(role, p, t.value ?? t.dataset.value);
+    };
+  }
+  for (const b of $('roles').querySelectorAll('[data-test]')) b.onclick = () => testRole(b.dataset.test, b);
+}
+
+function collect() {
+  const keys = {}, roles = {}, base_urls = {};
+  for (const name of Object.keys(cfg.keys)) {
+    const el = $('key-' + name);
+    const v = el ? el.value.trim() : '';
+    if (v) keys[name] = v;
+  }
+  const piKey = $('pi-deepseek-key') ? $('pi-deepseek-key').value.trim() : '';
+  if (piKey && piKeyName() && !keys[piKeyName()]) keys[piKeyName()] = piKey;
+  for (const p of Object.keys(cfg.providers)) base_urls[p] = $('url-' + p).value.trim();
+  for (const box of $('roles').querySelectorAll('.role')) {
+    const get = (f) => { const el = box.querySelector(`[data-f="${f}"]`); return el.value ?? el.dataset.value; };
+    roles[box.dataset.role] = { provider: get('provider'), model: get('model'), thinking: get('thinking') };
+  }
+  const block_words = $('blockWords').value.split(/[\n,，、]/).map((w) => w.trim()).filter(Boolean);
+  const host_mode = selectedHostMode();
+  const piTools = {};
+  for (const box of $('pi-tools').querySelectorAll('input[data-pi-tool]')) {
+    piTools[box.dataset.piTool] = box.checked;
+  }
+  // a provider is kept only with a model: until one is picked, the saved provider stays
+  const model = $('pi-model').value.trim();
+  const pi = model
+    ? { provider: $('pi-provider').value, model, tools: piTools }
+    : { tools: piTools };
+  const video_quality = selectedQuality();
+  return { keys, base_urls, roles, block_words, host_mode, pi, video_quality };
+}
+
+function renderBlockWords() {
+  $('blockWords').value = cfg.block_words.join('\n');
+  const env = cfg.block_words_env || [];
+  $('blockEnv').textContent = env.length ? `另有 .env 里 SPEECH_BLOCK_WORDS 的：${env.join('、')}（这里改不了）` : '';
+}
+
+const ROUTE_ORDER = ['host_chat', 'read_script', 'work', 'role_archive', 'vision', 'search'];
+async function renderRoutes() {
+  let routes;
+  try { routes = await llm.routes(); } catch (e) {
+    $('routes').innerHTML = `<tr><td colspan="4" class="hint bad">读取失败：${esc(e.message)}</td></tr>`;
+    return;
+  }
+  const keys = ROUTE_ORDER.filter((k) => routes[k]);
+  $('routes').replaceChildren(...keys.map((k) => routes[k]).map((r) => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td></td><td><span class="pill ${r.ready ? 'ok' : 'bad'}">${r.ready ? '能用' : '用不了'}</span></td><td></td><td></td>`;
+    tr.cells[0].textContent = r.label;
+    if (r.ready) {
+      tr.cells[2].textContent = r.way + (r.asks && !r.backup ? '（Pi 现在用不了，先问你）' : '');
+      tr.cells[3].textContent = r.backup ? r.backup + (r.asks ? '（先问你）' : '（自动）') : '—';
+    } else {
+      tr.cells[2].colSpan = 2; tr.cells[3].remove();
+      const why = document.createElement('div');
+      why.className = 'why';
+      llm.text(why, r.problem.replace(/^[^：]*用不了：/, '').trim());
+      tr.cells[2].append(why);
+    }
+    return tr;
+  }));
+}
+
+// Sends the settings; a server that answers without a field it was sent did not keep it (an older
+// server behind a newer page), which is said rather than shown as saved.
+async function send(payload) {
+  const qualityBefore = cfg.video_quality;
+  cfg = await api('/api/settings', payload);
+  return cfg.video_quality !== qualityBefore
+    ? '已保存。新的画质在预览页或个人助理页重新「连接」后生效。'
+    : '已保存，下一句回复就用新的设置。';
+}
+
+// Every change is saved: one save at a time, and a change during one is saved right after it.
+// What the page shows is brought up to date without rebuilding the inputs, so a field being
+// typed in keeps its text and focus.
+let saving = false, saveAgain = false;
+async function autoSave() {
+  if (!cfg) return;
+  if (saving) { saveAgain = true; return; }
+  saving = true;
+  msg($('saveMsg'), '保存中…', 'busy');
+  try {
+    const payload = collect();
+    msg($('saveMsg'), await send(payload), 'good');
+    showSaved(payload);
+  } catch (e) {
+    msg($('saveMsg'), '没有保存：' + e.message, 'bad');
+    // The mode cards must show what the server uses, or "Pi 接管" looks chosen while every job
+    // still goes the API way. The reason is shown beside them, not only at the bottom of the page.
+    if (selectedHostMode() !== cfg.host_mode) {
+      $('host-mode-api').checked = cfg.host_mode !== 'pi';
+      $('host-mode-pi').checked = cfg.host_mode === 'pi';
+      updateModeCards();
+      msg($('hostModeHint'), '接管模式没有保存，仍是「' + (cfg.host_mode === 'pi' ? 'Pi 接管' : 'API') +
+        '」：' + e.message + '。请再选一次。', 'bad');
+    }
+  } finally {
+    saving = false;
+    if (saveAgain) { saveAgain = false; autoSave(); }
+  }
+}
+function showSaved(sent) {
+  const keyInput = (id, name) => {
+    const el = $(id);
+    if (el && sent.keys[name] && el.value.trim() === sent.keys[name]) el.value = '';  // kept: shown as its state
+  };
+  for (const p of Object.keys(cfg.providers)) {
+    keyInput('key-' + p, p);
+    const st = $('state-' + p);
+    if (st) { st.textContent = keyState(p); st.className = 'state' + (cfg.keys[p].set ? ' set' : ''); }
+    const line = st?.parentElement, clear = line?.querySelector('[data-clear]');
+    if (line && cfg.keys[p].from === 'settings' && !clear) {
+      const b = document.createElement('button');
+      b.dataset.clear = p; b.title = '删除保存的 key'; b.textContent = '删除';
+      b.onclick = () => save({ keys: { [p]: null } });
+      st.after(b);
+    } else if (clear && cfg.keys[p].from !== 'settings') clear.remove();
+  }
+  keyInput('key-tuqu', 'tuqu');
+  if (piKeyName()) keyInput('pi-deepseek-key', piKeyName());
+  const t = $('state-tuqu');
+  t.textContent = keyState('tuqu'); t.className = 'state' + (cfg.keys.tuqu.set ? ' set' : '');
+  if (document.activeElement !== $('blockWords')) renderBlockWords();
+  renderPiAuth();
+  updateModeCards();
+  renderRoutes();
+}
+document.querySelector('main').addEventListener('change', (e) => {
+  if (!e.target.closest('[data-nosave]')) autoSave();
+});
+
+// A button's own change (a saved key deleted): saved, and the page drawn again from the answer.
+async function save(body) {
+  msg($('saveMsg'), '保存中…', 'busy');
+  try {
+    if (!cfg) throw new Error('尚未读取到设置，请刷新页面后重试');
+    const note = await send(body === undefined ? collect() : body);
+    renderHostAndPi({ clearKeyInput: true });
+    renderKeys();
+    renderBlockWords();
+    renderQuality();
+    renderRoutes();
+    msg($('saveMsg'), note, 'good');
+  } catch (e) {
+    msg($('saveMsg'), '没有保存：' + e.message, 'bad');
+  }
+}
+
+async function fetchModels(provider) {
+  const hint = $('hint-' + provider);
+  msg(hint, '正在获取…', 'busy');
+  try {
+    const d = await api('/api/settings/models', { provider, key: $('key-' + provider).value.trim(), base_url: $('url-' + provider).value.trim() });
+    models[provider] = d.models;
+    for (const box of $('roles').querySelectorAll('.role')) {
+      if (box.querySelector('[data-f="provider"]').value !== provider) continue;
+      setModels(box, provider, box.querySelector('[data-f="model"]').value);
+    }
+    if (provider === 'deepseek' && $('pi-provider').value === 'deepseek') {
+      renderPiModelPresets('deepseek', $('pi-model').value.trim());
+    }
+    msg(hint, `这个 key 可以用 ${d.models.length} 个模型，可以在下面的模型框里选择。`, 'good');
+  } catch (e) { msg(hint, e.message, 'bad'); }
+}
+
+async function testRole(role, button) {
+  const hint = $('test-' + role);
+  button.disabled = true;
+  msg(hint, '先保存，再问它一句…', 'busy');
+  try {
+    cfg = await api('/api/settings', collect());
+    renderHostAndPi({ clearKeyInput: true });
+    renderKeys();
+    renderRoutes();
+    const d = await api('/api/settings/test', { role });
+    msg(hint, `${d.seconds} 秒：「${d.answer}」`, 'good');
+  } catch (e) { msg(hint, e.message, 'bad'); }
+  finally { button.disabled = false; }
+}
+
+for (const input of document.querySelectorAll('input[name="video_quality"]')) input.onchange = updateQualityCards;
+$('host-mode-api').onchange = updateModeCards;
+$('host-mode-pi').onchange = updateModeCards;
+$('pi-provider').onchange = () => {
+  const p = $('pi-provider').value;
+  const presets = piModelPresets(p);
+  const cur = $('pi-model').value.trim();
+  // back on the saved provider: its saved model, not the first on the list
+  const saved = cfg?.pi?.provider === p ? cfg.pi.model : '';
+  const nextModel = saved || (presets.includes(cur) ? cur : (presets[0] || ''));
+  $('pi-model').value = nextModel;
+  $('pi-deepseek-key').value = '';
+  renderPiModelPresets(p, nextModel);
+  renderPiAuth();
+  msg($('pi-models-hint'), '', '');
+  if (!nextModel) fetchPiModels({ pick: true });
+};
+
+// Asks Pi which models it has for the chosen provider. With pick, an empty model box takes the
+// first one and the choice is saved.
+async function fetchPiModels({ pick = false } = {}) {
+  const provider = $('pi-provider').value;
+  const hint = $('pi-models-hint');
+  msg(hint, '正在问 Pi 有哪些模型…', 'busy');
+  try {
+    const key = piKeyName() ? $('pi-deepseek-key').value.trim() : '';
+    const d = await api('/api/settings/pi/models', key ? { provider, key } : { provider });
+    if ($('pi-provider').value !== provider) return;
+    piModels[provider] = d.models;
+    const cur = $('pi-model').value.trim();
+    if (pick && !cur && d.models.length) {
+      $('pi-model').value = d.models[0];
+      autoSave();
+    }
+    renderPiModelPresets(provider, $('pi-model').value.trim());
+    const seeing = d.vision.length ? `，其中 ${d.vision.length} 个能看图` : '';
+    msg(hint, `Pi 有 ${d.models.length} 个模型${seeing}，已放进左边的下拉框。`, 'good');
+  } catch (e) {
+    if ($('pi-provider').value !== provider) return;
+    msg(hint, e.message + (pick ? '（选好模型后才会保存这个供应商）' : ''), pick ? 'warn' : 'bad');
+  }
+}
+$('pi-model-preset').onchange = () => {
+  const v = $('pi-model-preset').value;
+  if (v !== '__custom__') $('pi-model').value = v;
+  else $('pi-model').focus();
+};
+$('pi-model').oninput = () => {
+  const p = $('pi-provider').value;
+  const presets = piModelPresets(p);
+  const v = $('pi-model').value.trim();
+  $('pi-model-preset').value = presets.includes(v) ? v : '__custom__';
+};
+$('pi-deepseek-key').oninput = () => syncPiKeyFrom('pi-deepseek-key');
+$('btn-pi-models').onclick = () => fetchPiModels();
+$('btn-pi-openai-browser').onclick = () => startOpenAiLogin('browser');
+$('btn-pi-openai-device').onclick = () => startOpenAiLogin('device_code');
+$('btn-pi-openai-check').onclick = () => checkPiAuth('subscription');
+$('btn-pi-openai-logout').onclick = () => logoutOpenAi();
+$('btn-pi-openai-submit').onclick = () => submitOpenAiLogin();
+$('pi-oauth-input').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    submitOpenAiLogin();
+  }
+});
+$('btn-pi-openai-refresh').onclick = () => refreshPiAuth(true);
+$('btn-pi-openai-cancel').onclick = () => cancelOpenAiLogin();
+$('btn-pi-copy-url').onclick = () => copyText($('pi-openai-auth-url-text').textContent, $('pi-auth-msg-openai'), '授权链接');
+$('btn-pi-copy-code').onclick = () => copyText($('pi-openai-user-code').textContent, $('pi-auth-msg-openai'), '设备码');
+$('btn-pi-deepseek-check').onclick = () => checkPiAuth('key');
+$('btn-pi-deepseek-clear').onclick = () => save({ keys: { [piKeyName()]: null } });
+
+renderRoutes();  // on its own: it needs only the server's routes, not the settings above
+window.addEventListener('focus', renderRoutes);  // a Pi login, or a failure seen on another page
+api('/api/settings').then((d) => {
+  cfg = d;
+  renderHostAndPi({ clearKeyInput: true });
+  renderKeys();
+  renderRoles();
+  renderBlockWords();
+  renderQuality();
+}).catch((e) => {
+  $('pi-tools').innerHTML = '';
+  $('keys').innerHTML = `<p class="hint bad">读取设置失败：${esc(e.message)}</p>`;
+  msg($('saveMsg'), '读取设置失败：' + e.message, 'bad');
+});
+</script>
+</body>
+</html>
