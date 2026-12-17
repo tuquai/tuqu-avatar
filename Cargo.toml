@@ -3,6 +3,8 @@ name = "tuqu-avatar"
 version = "0.1.0"
 edition = "2024"
 description = "图趣千颜 · Tuqu Avatar local streaming runtime"
+license = "AGPL-3.0-only"
+repository = "https://github.com/tuquai/tuqu-avatar"
 
 [lib]
 name = "digital_avatar_rust"

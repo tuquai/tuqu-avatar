@@ -1,6 +1,7 @@
 {
   "name": "tuqu-avatar-rehearsal",
   "private": true,
+  "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": { "test": "node --test *.test.mjs", "start": "node server.mjs" },
   "engines": { "node": ">=22" },

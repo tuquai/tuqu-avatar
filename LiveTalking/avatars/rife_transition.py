@@ -5,6 +5,9 @@ starting a new mood clip, replacing the legacy 2x fast-return.
 
 PyTorch is imported lazily inside the loader so unit tests and processes that do not need RIFE
 pay zero startup cost. If weights or CUDA are unavailable, falls back cleanly to linear crossfade.
+
+The IFNet architecture in _build_ifnet_47 follows hzwer/Practical-RIFE (MIT License, Copyright (c)
+2021 hzwer); see THIRD_PARTY_NOTICES.md.
 """
 from __future__ import annotations
 

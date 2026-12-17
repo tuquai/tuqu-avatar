@@ -167,7 +167,7 @@ scripts/install.sh
 
 ## 数据与开发
 
-请单独备份 `config.env`、`.env`、`data/`、`motion/`、`LiveTalking/data/` 和 `services/voxcpm/saved_voices/`。其中可能包含密钥、录音和个人素材，请勿提交到 Git。模型权重需另行下载，使用前请核对各模型及素材的授权。
+请单独备份 `config.env`、`.env`、`data/`、`motion/`、`LiveTalking/data/` 和 `services/voxcpm/saved_voices/`。其中可能包含密钥、录音和个人素材，请勿提交到 Git。模型权重由安装脚本另行下载，授权见下方「许可证」。
 
 高级环境变量见 [config.env.example](config.env.example)，按需写入 `.env`。直接运行主程序时，可用 `--repo-dir` 或 `REPO_DIR` 切换数据根目录。先将 `LiveTalking/config.yaml` 和 `LiveTalking/avatars/moods.json` 按原路径复制到新目录。
 
@@ -179,3 +179,9 @@ node --test tests/web/live-events.test.cjs
 # 需安装 Playwright 和配套浏览器，试播回归还需将 REHEARSAL_SETUP 指向独立合成测试流的设置页
 scripts/web-tests.sh
 ```
+
+## 许可证
+
+本项目以 [GNU AGPL-3.0](LICENSE) 发布。你可以自由使用、修改和分发；如果修改后通过网络向他人提供服务，需要以同样的许可证公开修改后的源码。
+
+仓库中包含的第三方代码，以及安装时下载的模型和组件，各自遵循自己的许可证，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。其中需要特别注意：Ditto 附带的 InsightFace 人脸检测模型仅限非商业研究使用，商业用途请先自行确认授权。主播素材不在本许可证范围内，以素材来源的约定为准。
