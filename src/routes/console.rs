@@ -33,6 +33,9 @@ pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/console/rehearsal", get(super::rehearsal::open))
         .route("/api/stream/rehearsal", get(super::rehearsal::target))
+        .route("/api/stream/public", get(super::public_live::status))
+        .route("/api/stream/public/start", post(super::public_live::start))
+        .route("/api/stream/public/stop", post(super::public_live::stop))
         .route("/api/console/gift-show", get(super::gift_show::get_show).post(super::gift_show::save_show))
         .route("/api/console/status", get(console_status))
         .route("/api/console/live-event", post(super::live_chat::respond))
@@ -62,8 +65,8 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/console/voices/design", post(design_voice))
 }
 
-async fn probe_voxcpm_voices(client: &reqwest::Client) -> (bool, Vec<Value>) {
-    let url = format!("{}/api/voices", voxcpm::voxcpm_url());
+async fn probe_voxcpm_voices(client: &reqwest::Client, base: &str) -> (bool, Vec<Value>) {
+    let url = format!("{base}/api/voices");
     let Ok(resp) = client.get(&url).send().await else {
         return (false, Vec::new());
     };
@@ -93,7 +96,7 @@ async fn probe_voxcpm_voices(client: &reqwest::Client) -> (bool, Vec<Value>) {
 
 async fn console_status(State(state): State<Arc<AppState>>) -> Response {
     let cfg = state.config_snapshot();
-    let (vox_ok, vox_voices) = probe_voxcpm_voices(&state.http_client).await;
+    let (vox_ok, vox_voices) = probe_voxcpm_voices(&state.http_client, &state.settings.voxcpm_url()).await;
     let avatars = ready_avatars(&state.paths.avatars_dir);
 
     let mut avatar_moods = IndexMap::new();
@@ -139,6 +142,8 @@ async fn console_status(State(state): State<Arc<AppState>>) -> Response {
         "avatar_personas": avatar_personas,
         "mood_labels": mood_labels,
         "default_engine": default_engine,
+        // the plain-HTTP port: an OBS browser source cannot load the self-signed HTTPS one
+        "http_port": state.config_snapshot().listenport,
         "engines": {
             "voxcpm2": {
                 "ok": vox_ok,
@@ -164,7 +169,7 @@ async fn console_status(State(state): State<Arc<AppState>>) -> Response {
     }))
 }
 
-async fn add_voice(mut multipart: Multipart) -> Response {
+async fn add_voice(State(state): State<Arc<AppState>>, mut multipart: Multipart) -> Response {
     let mut audio_bytes: Option<Vec<u8>> = None;
     let mut filename = String::new();
     let mut content_type = String::new();
@@ -207,13 +212,13 @@ async fn add_voice(mut multipart: Multipart) -> Response {
         .or_else(|| if stem.is_empty() { None } else { Some(stem) })
         .unwrap_or_else(|| "voice".to_string());
 
-    match voxcpm::add_voice(bytes, filename, content_type, name).await {
+    match voxcpm::add_voice(&state.settings.voxcpm_url(), bytes, filename, content_type, name).await {
         Ok(saved) => json_ok(saved),
         Err(e) => json_error(e),
     }
 }
 
-async fn design_voice(Json(body): Json<Value>) -> Response {
+async fn design_voice(State(state): State<Arc<AppState>>, Json(body): Json<Value>) -> Response {
     let seed = match body.get("seed") {
         Some(Value::Number(n)) => n.as_i64(),
         Some(Value::String(s)) => s.trim().parse::<i64>().ok(),
@@ -229,7 +234,7 @@ async fn design_voice(Json(body): Json<Value>) -> Response {
     let text = body.get("text").and_then(|v| v.as_str()).unwrap_or("");
     let name = body.get("name").and_then(|v| v.as_str());
 
-    match voxcpm::lock_designed_voice(seed, description, text, name).await {
+    match voxcpm::lock_designed_voice(&state.settings.voxcpm_url(), seed, description, text, name).await {
         Ok(saved) => json_ok(saved),
         Err(e) => json_error(e),
     }

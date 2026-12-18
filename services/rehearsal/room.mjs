@@ -32,6 +32,8 @@ export class Room {
   }
   add(event, ip) {
     const now = Date.now();
+    // a public room meets many addresses: forget the ones whose wait is over
+    if (this.rates.size > 1000) for (const [key, until] of this.rates) if (until <= now) this.rates.delete(key);
     if (this.items.length >= 6 || (this.rates.get(ip) || 0) > now) return false;
     this.rates.set(ip, now + 4000);
     this.items.push({event, until: now + 45000});

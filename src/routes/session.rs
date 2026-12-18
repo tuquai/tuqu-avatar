@@ -21,7 +21,7 @@ use crate::response::{json_error, json_ok, json_ok_empty, serve_file};
 use crate::services::chat::{TurnOptions, run_echo_turn, run_llm_turn};
 use crate::services::media::{SessionRecorder, decode_audio_to_16k_f32, new_read_id};
 use crate::services::rtc::busy_offer_response;
-use crate::session::SessionOpt;
+use crate::session::{SessionOpt, SessionSummary};
 use crate::state::AppState;
 
 pub fn routes() -> Router<Arc<AppState>> {
@@ -328,6 +328,35 @@ async fn obs_offer(State(state): State<Arc<AppState>>, Json(params): Json<Value>
     answer_offer(state, params, Some(pair)).await
 }
 
+/// The `rev` 一键配置 puts in the source URL (when it configured OBS, in ms); 0 when absent.
+fn obs_rev(params: &Value) -> u64 {
+    match &params["obs_rev"] {
+        Value::String(s) => s.trim().parse().unwrap_or(0),
+        v => v.as_u64().unwrap_or(0),
+    }
+}
+
+/// Whether an OBS source may end the session holding the place. OBS keeps every browser source
+/// running (other scenes, and again after a restart), so an old one must not keep the source
+/// configured last on 「重连」: a later configuration wins, and a source reconnecting (same
+/// pairing, same configuration) replaces its own session left behind. Never a viewer's or the
+/// console's place.
+fn obs_may_replace(pair: &str, rev: u64, holder: &SessionSummary) -> bool {
+    let Some(held) = holder.obs_pair.as_deref() else {
+        return false;
+    };
+    rev > holder.obs_rev || (rev == holder.obs_rev && pair == held)
+}
+
+fn superseded_offer_response() -> Value {
+    json!({
+        "code": -1,
+        "busy": true,
+        "superseded": true,
+        "msg": "OBS 里另一个主播浏览器源正在用主播：只保留最后一键配置的那个，其余的可以在 OBS 里删掉"
+    })
+}
+
 // Reserve headroom for camera use without renegotiating mid-conversation.
 fn offer_quality(configured: VideoQuality, params: &Value) -> VideoQuality {
     if configured == VideoQuality::High && params["mobile_viewer"].as_bool() == Some(true) {
@@ -350,6 +379,7 @@ async fn answer_offer(state: Arc<AppState>, params: Value, obs_pair: Option<Stri
     let cfg = state.config_snapshot();
     let mut opt = SessionOpt::from_config(&cfg, "", Some(avatar_id.clone()))
         .with_quality(offer_quality(state.settings.load().video_quality, &params));
+    opt.obs_rev = if obs_pair.is_some() { obs_rev(&params) } else { 0 };
     opt.obs_pair = obs_pair;
     opt.frame = match crate::services::media::OutputFrame::parse(
         params["aspect"].as_str().unwrap_or("original"),
@@ -369,6 +399,21 @@ async fn answer_offer(state: Arc<AppState>, params: Value, obs_pair: Option<Stri
             }
             for summary in sessions {
                 tracing::warn!(sessionid = %summary.sessionid, "console connected: ending the session that held the place");
+                crate::routes::live::close_session(&state, &summary.sessionid).await;
+            }
+            state.sessions.create_session(opt)
+        }
+        Err(_) if opt.obs_pair.is_some() => {
+            let pair = opt.obs_pair.as_deref().unwrap_or_default();
+            let sessions = state.sessions.list_summaries();
+            if sessions.iter().any(|s| s.obs_pair.is_some() && !obs_may_replace(pair, opt.obs_rev, s)) {
+                return (StatusCode::OK, Json(superseded_offer_response())).into_response();
+            }
+            if sessions.is_empty() || !sessions.iter().all(|s| obs_may_replace(pair, opt.obs_rev, s)) {
+                return (StatusCode::OK, Json(busy_offer_response())).into_response();
+            }
+            for summary in sessions {
+                tracing::warn!(sessionid = %summary.sessionid, "OBS source configured later: ending the older source's session");
                 crate::routes::live::close_session(&state, &summary.sessionid).await;
             }
             state.sessions.create_session(opt)

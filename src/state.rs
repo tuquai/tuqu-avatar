@@ -44,6 +44,8 @@ pub struct AppState {
     pub ice: Arc<crate::services::turn::IceConfig>,
     /// comments and gifts posted to /api/live/events, for the console (routes::live_chat)
     pub live_events: tokio::sync::broadcast::Sender<Value>,
+    /// 自助公网直播: the rehearsal room on the owner's domain (services::public_live)
+    pub public_live: Arc<crate::services::public_live::PublicLive>,
 }
 
 impl AppState {
@@ -116,6 +118,9 @@ impl AppState {
             config.stun.clone(),
         ));
 
+        let public_live = Arc::new(crate::services::public_live::PublicLive::new(
+            paths.repo_root.join("data/tunnel.json"),
+        ));
         Ok(Arc::new(Self {
             config: Mutex::new(config),
             paths,
@@ -141,6 +146,7 @@ impl AppState {
             fillers,
             ice,
             live_events: tokio::sync::broadcast::channel(64).0,
+            public_live,
         }))
     }
 

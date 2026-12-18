@@ -142,6 +142,7 @@ impl FillerBank {
     /// `idle()` says nothing is being spoken; does nothing when that is already under way.
     pub fn fill_in_background(
         self: &Arc<Self>,
+        voxcpm: String,
         voice_id: &str,
         texts: Vec<String>,
         idle: impl Fn() -> bool + Send + 'static,
@@ -157,7 +158,7 @@ impl FillerBank {
                 while !idle() {
                     tokio::time::sleep(Duration::from_millis(250)).await;
                 }
-                match bank.speak(&voice, &text).await {
+                match bank.speak(&voxcpm, &voice, &text).await {
                     Ok(audio) => {
                         if let Err(err) = bank.store(&voice, &text, &audio) {
                             tracing::warn!("filler {text:?} for voice {voice} not saved: {err}");
@@ -174,10 +175,10 @@ impl FillerBank {
     }
 
     /// The trimmed word, made again while it is too long for its text; the shortest take when all are.
-    async fn speak(&self, voice_id: &str, text: &str) -> Result<Vec<f32>, String> {
+    async fn speak(&self, voxcpm: &str, voice_id: &str, text: &str) -> Result<Vec<f32>, String> {
         let mut takes = Vec::new();
         for _ in 0..TRIES {
-            let synth = synthesize_voxcpm2(text, Some(voice_id), None, None).await?;
+            let synth = synthesize_voxcpm2(voxcpm, text, Some(voice_id), None, None).await?;
             let audio = trim(&synth.pcm_16k)?;
             if !too_long(text, &audio) {
                 return Ok(audio);

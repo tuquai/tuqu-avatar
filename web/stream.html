@@ -71,6 +71,9 @@ button:active { transform: scale(0.98); }
 button:disabled { opacity: .4; cursor: not-allowed; }
 button.primary { background: var(--signal); border-color: var(--signal); color: var(--signal-ink); font-weight: 700; }
 button.danger { border-color: #ff8a8066; color: var(--bad); }
+.public { margin-top: 24px; padding-top: 24px; border-top: 1px solid var(--line); }
+.public h3 { margin: 0 0 8px; font-size: 14px; line-height: 20px; font-weight: 700; }
+.public #pubSub { width: 160px; flex: none; }
 .hidden { display: none !important; }
 
 .seg { display: inline-flex; border: 1px solid var(--line-hi); border-radius: 4px; overflow: hidden; }
@@ -210,6 +213,32 @@ pre { margin: 12px 0 0; padding: 12px; background: var(--panel-2); border: 1px s
       <button id="copyViewer">复制手机观看链接</button>
     </div>
     <p class="hint" id="rehearseMsg" role="status"></p>
+
+    <div class="public" aria-labelledby="h-public">
+      <h3 id="h-public">自助公网直播</h3>
+      <p class="lead">把试播间放到你自己的域名上，任何地方的观众都能打开观看、发弹幕、送礼物，主播会回应。画面走 Cloudflare 隧道，比局域网慢几秒。OBS 断流 <span id="pubIdle">10</span> 分钟或主播服务重启后自动关闭。</p>
+      <p class="hint warn hidden" id="pubBlocked" role="status"></p>
+      <div class="grid" id="pubForm">
+        <label for="pubSub">公网地址</label>
+        <div class="line">
+          <input id="pubSub" class="mono" autocomplete="off" spellcheck="false" placeholder="live" maxlength="63" aria-describedby="pubPreview">
+          <span aria-hidden="true">.</span>
+          <select id="pubZone" aria-label="一级域名"><option value="">读取域名中…</option></select>
+        </div>
+        <span></span>
+        <p class="hint" id="pubPreview" style="margin:0">二级域名用小写字母、数字和连字符；不会覆盖已有的同名记录。</p>
+      </div>
+      <div class="actions" style="margin-top:12px">
+        <button class="primary" id="pubStart" disabled>开始公网直播</button>
+        <button class="danger hidden" id="pubStop">停止公网直播</button>
+      </div>
+      <div class="line hidden" id="pubUrlRow" style="margin-top:12px">
+        <input id="pubUrl" class="mono" readonly aria-label="公网观看链接">
+        <button id="pubCopy">复制公网观看链接</button>
+        <a id="pubOpen" target="_blank" rel="noopener" style="align-self:center">打开 ↗</a>
+      </div>
+      <p class="hint" id="pubMsg" role="status"></p>
+    </div>
   </section>
 
   <section aria-labelledby="h-platforms">
@@ -326,10 +355,19 @@ function pairId() {
 }
 const orient = () => document.querySelector('input[name="orient"]:checked').value;
 const size = (o = orient()) => (o === '16:9' ? { width: 1280, height: 720 } : { width: 720, height: 1280 });
+// OBS's browser source does not trust the self-signed certificate of the HTTPS port: a page opened
+// over HTTPS still gives OBS the plain-HTTP address, or the source stays blank without a word.
+let httpPort = 0;
+function sourceOrigin() {
+  return location.protocol === 'https:' && httpPort ? `http://${location.hostname}:${httpPort}` : location.origin;
+}
+// rev: when this configuration was made. OBS keeps old browser sources running (other scenes, and
+// again after a restart); the server lets the latest configuration take the avatar.
 function sourceUrl() {
-  const url = new URL('/obs.html', location.origin);
+  const url = new URL('/obs.html', sourceOrigin());
   url.search = new URLSearchParams({
     avatar: $('avatar').value, aspect: orient(), fit: orient() === '9:16' ? 'cover' : 'contain', clean: '1', pair: pairId(),
+    rev: String(Date.now()),
   });
   return url.href;
 }
@@ -398,6 +436,7 @@ $('obsRemember').onchange = () => {
 async function loadAvatars() {
   try {
     const d = (await (await fetch('/api/console/status', { cache: 'no-store' })).json()).data;
+    httpPort = d.http_port || 0;
     const names = d.avatar_personas || {};
     const list = d.avatars || [];
     $('avatar').innerHTML = list.length
@@ -472,6 +511,119 @@ async function loadRehearsal() {
 }
 $('btnRehearse').onclick = () => goLive({ name: '本机试播间', server: rehearsal.server, key: rehearsal.key, o: orient(), hint: $('rehearseMsg'), start: true });
 $('copyViewer').onclick = () => copy($('viewerUrl').value, $('rehearseMsg'), '手机观看链接');
+
+// ---- 03b 自助公网直播: the rehearsal room on the owner's domain, through Cloudflare Tunnel
+let pub = null, pubZones = null, pubTimer = 0, pubBusy = false;
+const SUB = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const pubPost = async (path, body) => (await fetch(path, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}),
+})).json();
+
+// Why it cannot start yet, or '' when it can.
+function pubBlocker() {
+  if (!pub) return '读取公网直播状态中…';
+  if (!pub.room.set_up) return '本机试播还没有配置好，配好上面的本机试播后才能开启公网直播。';
+  if (!pub.room.running) return '本机试播间没有在运行：用 ./run.sh 重启主播服务，等上面显示「试播间已就绪」后再开。';
+  if (!pub.token_set) return 'NO_TOKEN';
+  if (!pub.cloudflared) return 'NO_CLOUDFLARED';
+  if (pubZones && !pubZones.length) return 'NO_ZONES';
+  return '';
+}
+
+function renderPublic() {
+  const block = pubBlocker(), el = $('pubBlocked');
+  el.classList.toggle('hidden', !block || pub?.running);
+  el.textContent = '';
+  const link = (text, href) => { const a = document.createElement('a'); a.textContent = text; a.href = href; a.target = '_blank'; a.rel = 'noopener'; return a; };
+  if (block === 'NO_TOKEN') el.append('还没有配置 Cloudflare API token：', link('去设置页填写 ↗', '/settings.html#h-cf'), '，', link('怎么创建 token ↗', '/guide.html?doc=cloudflare-tunnel'));
+  else if (block === 'NO_CLOUDFLARED') el.append('这台电脑没有安装 cloudflared：', link('看安装说明 ↗', '/guide.html?doc=cloudflare-tunnel'));
+  else if (block === 'NO_ZONES') el.append(pubZones.problem || '这个 token 没有可用的域名。', ' ', link('检查 token ↗', '/settings.html#h-cf'));
+  else el.textContent = block;
+
+  const running = !!pub?.running;
+  const sub = $('pubSub').value.trim(), zone = $('pubZone').selectedOptions[0];
+  $('pubSub').disabled = $('pubZone').disabled = running || !!block || pubBusy;
+  $('pubStart').disabled = running || !!block || pubBusy || !SUB.test(sub) || !zone?.value;
+  $('pubStart').classList.toggle('hidden', running);
+  $('pubStop').classList.toggle('hidden', !running);
+  $('pubStop').disabled = pubBusy;
+  $('pubPreview').textContent = sub && !SUB.test(sub)
+    ? '二级域名只能用小写字母、数字和连字符（-），不能以连字符开头或结尾。'
+    : sub && zone?.value ? `观众打开：https://${sub}.${zone.textContent}/` : '二级域名用小写字母、数字和连字符；不会覆盖已有的同名记录。';
+  $('pubPreview').className = 'hint' + (sub && !SUB.test(sub) ? ' bad' : '');
+  $('pubUrlRow').classList.toggle('hidden', !running);
+  if (running) { $('pubUrl').value = pub.url; $('pubOpen').href = pub.url; }
+  if (pub && pub.idle_minutes) $('pubIdle').textContent = pub.idle_minutes;
+  if (!pubBusy) {
+    if (running && !pub.connected) msg($('pubMsg'), '隧道连接中，通常几秒到半分钟…', 'busy');
+    else if (running && !pub.room.live) msg($('pubMsg'), '公网直播已开启，但 OBS 还没有推到试播间：点上面的「推到本机试播间」，观众才看得到画面。', 'warn');
+    else if (running) msg($('pubMsg'), '公网直播中：把上面的链接发给观众。', 'good');
+    else if (pub?.last_error) msg($('pubMsg'), pub.last_error, 'warn');
+  }
+}
+
+async function loadZones() {
+  if (!pub?.token_set || pubZones) return;
+  try {
+    const d = await pubPost('/api/settings/cloudflare/check');
+    if (d.code !== 0) throw new Error(d.msg);
+    pubZones = d.data.zones;
+    if (!d.data.ok && !pubZones.length) pubZones.problem = d.data.problems.join('；');
+    else if (!d.data.ok) msg($('pubMsg'), d.data.problems.join('；'), 'warn');
+  } catch (e) { pubZones = []; pubZones.problem = '读取域名失败：' + e.message; }
+  const select = $('pubZone'), saved = localStorage.getItem('public-zone');
+  select.textContent = '';
+  for (const z of pubZones) select.append(new Option(z.name, z.id, false, z.id === saved));
+  if (!pubZones.length) select.append(new Option('没有可用的域名', ''));
+}
+
+async function loadPublic() {
+  clearTimeout(pubTimer);
+  try {
+    const d = await (await fetch('/api/stream/public', { cache: 'no-store' })).json();
+    if (d.code !== 0) throw new Error(d.msg);
+    pub = d.data;
+    await loadZones();
+  } catch (e) {
+    msg($('pubMsg'), '读取公网直播状态失败：' + (e.message || e), 'warn');
+  }
+  renderPublic();
+  pubTimer = setTimeout(loadPublic, pub?.running ? 5000 : 15000);
+}
+
+$('pubSub').value = localStorage.getItem('public-sub') || '';
+$('pubSub').oninput = () => { $('pubSub').value = $('pubSub').value.toLowerCase(); renderPublic(); };
+$('pubZone').onchange = renderPublic;
+$('pubStart').onclick = async () => {
+  const sub = $('pubSub').value.trim(), zone = $('pubZone').value;
+  localStorage.setItem('public-sub', sub); localStorage.setItem('public-zone', zone);
+  pubBusy = true; renderPublic();
+  msg($('pubMsg'), '正在建隧道、添加域名记录、启动 cloudflared…', 'busy');
+  try {
+    const d = await pubPost('/api/stream/public/start', { sub, zone });
+    if (d.code !== 0) throw new Error(d.msg);
+    pub = { ...pub, ...d.data };
+    pubBusy = false;
+  } catch (e) {
+    pubBusy = false;
+    msg($('pubMsg'), e.message, 'bad');
+  }
+  renderPublic();
+  loadPublic();
+};
+$('pubStop').onclick = async () => {
+  pubBusy = true; renderPublic();
+  try {
+    const d = await pubPost('/api/stream/public/stop');
+    if (d.code !== 0) throw new Error(d.msg);
+    pub = { ...pub, ...d.data };
+    pubBusy = false;
+    msg($('pubMsg'), '公网直播已停止，公网链接打不开了。', '');
+  } catch (e) { pubBusy = false; msg($('pubMsg'), e.message, 'bad'); }
+  renderPublic();
+};
+$('pubCopy').onclick = () => copy($('pubUrl').value, $('pubMsg'), '公网观看链接');
+loadPublic();
 
 // ---- 04 platforms
 const INK = 'var(--ink)';

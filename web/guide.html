@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图趣千颜 · 说明</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
+<!-- A guide from docs/ (served at /docs/<name>.md), rendered: /guide.html?doc=cloudflare-tunnel -->
+<style>
+:root {
+  --bg: #131209; --panel: #181818; --line: #272727; --ink: #e7ebe3; --dim: #8b948a;
+  --signal: #c6f432; --bad: #ff8a80;
+  --body: "Noto Sans SC", "PingFang SC", sans-serif; --mono: "JetBrains Mono", ui-monospace, monospace;
+}
+html, body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--body); font-size: 14px; line-height: 22px; }
+a { color: var(--signal); }
+header { padding: 16px 24px; border-bottom: 1px solid var(--line); background: var(--panel); }
+header h1 { margin: 0; font-size: 16px; line-height: 24px; font-weight: 700; }
+main { max-width: 760px; margin: 0 auto; padding: 24px 16px 64px; }
+#doc h3 { font-size: 22px; line-height: 30px; margin: 0 0 16px; }
+#doc h4 { font-size: 16px; line-height: 24px; margin: 32px 0 8px; color: var(--signal); }
+#doc p, #doc li { color: var(--ink); text-wrap: pretty; }
+#doc ol, #doc ul { padding-left: 24px; }
+#doc li { margin: 4px 0; }
+#doc code { font-family: var(--mono); font-size: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 1px 4px; }
+#doc pre { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; overflow-x: auto; }
+#doc pre code { border: 0; padding: 0; background: none; }
+#doc table { border-collapse: collapse; width: 100%; margin: 8px 0 16px; }
+#doc th, #doc td { border: 1px solid var(--line); padding: 8px 12px; text-align: left; vertical-align: top; }
+#doc th { background: var(--panel); color: var(--dim); font-weight: 500; }
+.bad { color: var(--bad); }
+</style>
+</head>
+<body>
+<script src="/nav.js"></script>
+<header><h1 id="title">说明</h1></header>
+<main><article id="doc">读取中…</article></main>
+<script type="module">
+import { markdownHtml } from './markdown.mjs';
+const name = new URLSearchParams(location.search).get('doc') || '';
+const doc = document.getElementById('doc');
+try {
+  if (!/^[a-z0-9-]+$/.test(name)) throw new Error('没有指定说明文档');
+  const res = await fetch(`/docs/${name}.md`, { cache: 'no-store' });
+  if (!res.ok) throw new Error('没有这份说明文档');
+  const text = await res.text();
+  doc.innerHTML = markdownHtml(text);
+  const heading = text.match(/^#\s+(.+)$/m);
+  if (heading) { document.title = '图趣千颜 · ' + heading[1]; document.getElementById('title').textContent = heading[1]; }
+} catch (e) {
+  doc.innerHTML = '';
+  const p = document.createElement('p');
+  p.className = 'bad'; p.textContent = e.message;
+  doc.append(p);
+}
+</script>
+</body>
+</html>

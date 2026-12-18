@@ -41,6 +41,9 @@ main { max-width: 880px; margin: 0 auto; padding: 24px 16px 64px; display: flex;
 section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 24px; }
 h2 { margin: 0 0 4px; font-size: 16px; line-height: 24px; font-weight: 700; text-wrap: balance; }
 .lead { margin: 0 0 16px; color: var(--dim); text-wrap: pretty; }
+/* the one section to fill first: framed in the signal colour */
+section.feature { border-color: var(--signal); box-shadow: inset 0 0 0 1px var(--signal); background: color-mix(in srgb, var(--signal) 5%, var(--panel)); }
+section.feature h2 { color: var(--signal); }
 .hint { color: var(--faint); font-size: 12px; line-height: 16px; text-wrap: pretty; }
 .hint.bad { color: var(--bad); }
 .hint.good { color: var(--ok); }
@@ -176,6 +179,20 @@ button.danger:hover { border-color: var(--bad); background: #ff8a8014; }
 </header>
 
 <main id="main">
+  <section class="feature" aria-labelledby="h-tuqu">
+    <h2 id="h-tuqu">主播生图功能</h2>
+    <p class="lead">填入 tuqu.ai 的 API key 后，从图趣在线导入的主播在聊天时可以按观众的要求生成图片，每张消耗对应的图趣积分。自己导入的本地素材不支持生图。<a href="https://tuqu.ai/avatar/studio" target="_blank" rel="noopener">在线制作主播 ↗</a></p>
+    <div class="grid">
+      <label for="key-tuqu">tuqu API key</label>
+      <div class="line">
+        <input id="key-tuqu" class="mono" type="password" autocomplete="off" placeholder="tuqu_sk_…">
+        <span class="state" id="state-tuqu"></span>
+      </div>
+      <div class="sub hint">还没有账号：<a id="tuquSignup" href="https://tuqu.ai/login?mode=register" target="_blank" rel="noopener">注册 tuqu.ai</a>，
+        然后在 <a id="tuquKeys" href="https://tuqu.ai/keys" target="_blank" rel="noopener">tuqu.ai/keys</a> 创建一个<b>完整权限</b>的 key，粘贴到这里。</div>
+    </div>
+  </section>
+
   <section aria-labelledby="h-quality">
     <h2 id="h-quality">画质</h2>
     <p class="lead">按这台机器的性能选。说话时卡顿、嘴型跟不上声音，就往下调一档。保存后，在预览页或个人助理页重新「连接」生效。下面的数字是在 RTX 4090 + i9-13900KF 上，主播一边合成语音一边说话时实测的。</p>
@@ -330,6 +347,20 @@ button.danger:hover { border-color: var(--bad); background: #ff8a8014; }
       <tbody id="routes"><tr><td colspan="4"><div class="skeleton"></div></td></tr></tbody></table>
   </section>
 
+  <section aria-labelledby="h-cf">
+    <h2 id="h-cf">Cloudflare（自助公网直播）</h2>
+    <p class="lead">开播页的「自助公网直播」用这个 token 在你的 Cloudflare 账户里建隧道、给你的域名添加记录，让公网观众用你的域名进入直播间。token 只需要三项权限：<b>Account → Cloudflare Tunnel → Edit</b>、<b>Zone → DNS → Edit</b>、<b>Zone → Zone → Read</b>。<a href="/guide.html?doc=cloudflare-tunnel" target="_blank" rel="noopener">一步步创建 token ↗</a></p>
+    <div class="grid">
+      <label for="key-cloudflare">API token</label>
+      <div class="line">
+        <input id="key-cloudflare" class="mono" type="password" autocomplete="off" placeholder="粘贴 Cloudflare API token">
+        <span class="state" id="state-cloudflare"></span>
+        <button id="cfCheck" type="button" data-nosave>检查 token</button>
+      </div>
+      <div class="sub hint" id="cfResult" role="status">检查后会列出这个 token 能用的域名。</div>
+    </div>
+  </section>
+
   <section aria-labelledby="h-block">
     <h2 id="h-block">屏蔽词</h2>
     <p class="lead">观众的话里有这些词，主播不做任何反应；主播自己的回复里出现，会换成“那个”，剩下没几个字就整句不说。一行一个，所有主播共用，你让主播照读的文字不受影响。</p>
@@ -337,17 +368,15 @@ button.danger:hover { border-color: var(--bad); background: #ff8a8014; }
     <p class="hint" id="blockEnv"></p>
   </section>
 
-  <section aria-labelledby="h-tuqu">
-    <h2 id="h-tuqu">tuqu.ai（聊天作图）</h2>
-    <p class="lead">从图趣在线导入的主播可在聊天时调用图趣作图，消耗对应积分。自行导入的本地素材不支持聊天作图。<a href="https://tuqu.ai/avatar/studio" target="_blank" rel="noopener">在线制作主播 ↗</a></p>
+  <section aria-labelledby="h-voice">
+    <h2 id="h-voice">语音合成服务（VoxCPM）</h2>
+    <p class="lead">主播说话、克隆和设计音色都走这个服务。一般不用填，留空就用本机启动的服务；声音服务跑在另一台机器上时，把它的地址填在这里。改完下一句话就生效。克隆和设计出的音色存在那个服务里，换了地址要在新服务上重新克隆或设计。</p>
     <div class="grid">
-      <label for="key-tuqu">tuqu API key</label>
+      <label for="voxcpmUrl">服务地址</label>
       <div class="line">
-        <input id="key-tuqu" class="mono" type="password" autocomplete="off" placeholder="tuqu_sk_…">
-        <span class="state" id="state-tuqu"></span>
+        <input id="voxcpmUrl" class="mono" type="url" spellcheck="false" autocomplete="off">
       </div>
-      <div class="sub hint">还没有账号：<a id="tuquSignup" href="https://tuqu.ai/login?mode=register" target="_blank" rel="noopener">注册 tuqu.ai</a>，
-        然后在 <a id="tuquKeys" href="https://tuqu.ai/keys" target="_blank" rel="noopener">tuqu.ai/keys</a> 创建一个<b>完整权限</b>的 key，粘贴到这里。</div>
+      <div class="sub hint" id="voxcpmHint"></div>
     </div>
   </section>
 
@@ -876,6 +905,36 @@ function renderKeys() {
   t.textContent = keyState('tuqu'); t.className = 'state' + (cfg.keys.tuqu.set ? ' set' : '');
   $('key-tuqu').value = '';
   $('tuquSignup').href = cfg.tuqu.signup_url; $('tuquKeys').href = cfg.tuqu.keys_url;
+  renderCloudflareState();
+  $('key-cloudflare').value = '';
+}
+
+function renderCloudflareState() {
+  const el = $('state-cloudflare');
+  if (!el || !cfg.keys.cloudflare) return;
+  el.textContent = keyState('cloudflare'); el.className = 'state' + (cfg.keys.cloudflare.set ? ' set' : '');
+}
+
+// Saves what is typed first, then asks Cloudflare what the token can do.
+async function checkCloudflare() {
+  const out = $('cfResult');
+  $('cfCheck').disabled = true;
+  msg(out, '检查中…', 'busy');
+  try {
+    if ($('key-cloudflare').value.trim()) {
+      const payload = collect();
+      cfg = await api('/api/settings', payload);
+      showSaved(payload);
+    }
+    const d = await api('/api/settings/cloudflare/check', {});
+    if (d.ok) {
+      msg(out, `token 可用，能用的域名：${d.zones.map((z) => z.name).join('、')}`, 'good');
+    } else {
+      const extra = d.zones.length ? `（能看到的域名：${d.zones.map((z) => z.name).join('、')}）` : '';
+      msg(out, d.problems.join('；') + extra, 'bad');
+    }
+  } catch (e) { msg(out, '检查失败：' + e.message, 'bad'); }
+  finally { $('cfCheck').disabled = false; }
 }
 
 const GROUP_NAMES = { live: '直播' };
@@ -967,7 +1026,16 @@ function collect() {
     ? { provider: $('pi-provider').value, model, tools: piTools }
     : { tools: piTools };
   const video_quality = selectedQuality();
-  return { keys, base_urls, roles, block_words, host_mode, pi, video_quality };
+  const voxcpm_url = $('voxcpmUrl').value.trim();
+  return { keys, base_urls, roles, block_words, host_mode, pi, video_quality, voxcpm_url };
+}
+
+function renderVoxcpm() {
+  $('voxcpmUrl').value = cfg.voxcpm_url || '';
+  $('voxcpmUrl').placeholder = cfg.voxcpm_url_default || '';
+  $('voxcpmHint').textContent = cfg.voxcpm_url
+    ? `正在用这里填的地址；清空后改回默认的 ${cfg.voxcpm_url_default}。`
+    : `留空时用默认地址 ${cfg.voxcpm_url_default}。`;
 }
 
 function renderBlockWords() {
@@ -1059,10 +1127,13 @@ function showSaved(sent) {
     } else if (clear && cfg.keys[p].from !== 'settings') clear.remove();
   }
   keyInput('key-tuqu', 'tuqu');
+  keyInput('key-cloudflare', 'cloudflare');
+  renderCloudflareState();
   if (piKeyName()) keyInput('pi-deepseek-key', piKeyName());
   const t = $('state-tuqu');
   t.textContent = keyState('tuqu'); t.className = 'state' + (cfg.keys.tuqu.set ? ' set' : '');
   if (document.activeElement !== $('blockWords')) renderBlockWords();
+  if (document.activeElement !== $('voxcpmUrl')) renderVoxcpm();
   renderPiAuth();
   updateModeCards();
   renderRoutes();
@@ -1080,6 +1151,7 @@ async function save(body) {
     renderHostAndPi({ clearKeyInput: true });
     renderKeys();
     renderBlockWords();
+    renderVoxcpm();
     renderQuality();
     renderRoutes();
     msg($('saveMsg'), note, 'good');
@@ -1121,6 +1193,7 @@ async function testRole(role, button) {
 }
 
 for (const input of document.querySelectorAll('input[name="video_quality"]')) input.onchange = updateQualityCards;
+$('cfCheck').onclick = checkCloudflare;
 $('host-mode-api').onchange = updateModeCards;
 $('host-mode-pi').onchange = updateModeCards;
 $('pi-provider').onchange = () => {
@@ -1201,6 +1274,7 @@ api('/api/settings').then((d) => {
   renderKeys();
   renderRoles();
   renderBlockWords();
+  renderVoxcpm();
   renderQuality();
 }).catch((e) => {
   $('pi-tools').innerHTML = '';

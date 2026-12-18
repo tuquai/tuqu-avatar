@@ -73,6 +73,7 @@ async function connect() {
     for (const key of ['aspect', 'fit']) if (params.has(key)) body[key] = params.get(key);
     if (params.get('avatar')) body.avatar = params.get('avatar');
     if (pair) body.obs_pair = pair;
+    if (pair && params.get('rev')) body.obs_rev = params.get('rev');
     const res = await fetch(pair ? '/api/console/obs/offer' : '/offer', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     });
@@ -80,7 +81,9 @@ async function connect() {
     sessionid = answer?.sessionid;
     if (closeConnection !== close) return close();
     if (!res.ok || answer?.type !== 'answer' || !answer.sdp) {
-      throw new Error(answer?.msg || `主播服务未返回有效的连接应答（HTTP ${res.status}）`);
+      const error = new Error(answer?.msg || `主播服务未返回有效的连接应答（HTTP ${res.status}）`);
+      error.reason = answer?.superseded ? 'superseded' : answer?.busy ? 'busy' : '';
+      throw error;
     }
     const onConnectionState = () => {
       if (closeConnection !== close) return;
@@ -101,15 +104,22 @@ async function connect() {
   }
 }
 
-function retry(message, delay) {
+// What a clean source (OBS) may say on screen: fixed words only, never the server's message.
+const CLEAN_REASONS = {
+  busy: '主播正被其他页面使用，那边断开后自动连接',
+  superseded: '这个主播源已被更新的一键配置取代，可以在 OBS 里删掉',
+};
+
+function retry(message, delay, reason = '') {
   sidBox.style.display = 'block';
-  sidBox.textContent = clean ? '主播正在重连…' : message;
+  sidBox.textContent = clean ? (CLEAN_REASONS[reason] || '主播正在重连…') : message;
   retryTimer = setTimeout(start, delay);
 }
 
 function start() {
   connect().catch((error) => {
-    if (pageActive) retry('连接失败：' + error.message, 5000);
+    // a replaced source keeps checking, slowly: it takes over again once the newer one is gone
+    if (pageActive) retry('连接失败：' + error.message, error.reason === 'superseded' ? 15000 : 5000, error.reason);
   });
 }
 

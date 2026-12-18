@@ -34,7 +34,8 @@ function waiting(title, detail) {
   $('title').textContent = title;
   $('detail').textContent = detail;
 }
-let preview, correction = 0, preferCompatible = false;
+// compatOnly: the public entrance (自助公网直播) has no realtime playback, only HLS
+let preview, correction = 0, preferCompatible = false, compatOnly = false;
 let samples = [], presented = 0;
 if (video.requestVideoFrameCallback) {
   const countFrame = () => {
@@ -215,7 +216,7 @@ setInterval(()=>{
     if (edge - video.currentTime > 7) video.currentTime = edge - 2;
   }
 },1500);
-$('recover').onclick = () => { preferCompatible = false; stalls = 0; start(); };
+$('recover').onclick = () => { preferCompatible = compatOnly; stalls = 0; start(); };
 $('compat').onclick = () => {
   preferCompatible = mode !== 'hls';
   stalls = 0;
@@ -263,6 +264,8 @@ function render(s) {
       $('crop').checked = s.cropLeft;
     }
   }
+  compatOnly = !!s.compatOnly;
+  if (compatOnly) preferCompatible = true;
   const becameReady = s.realtime && (!fast || preview !== s.preview);
   preview = s.preview;
   correction = s.correction;

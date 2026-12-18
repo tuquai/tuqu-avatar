@@ -7,6 +7,7 @@ import { networkInterfaces } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
 import { Room, parse, selectSource } from './room.mjs';
+import { PUBLIC_PORT, viewerName, clientKey, sameOrigin } from './public.mjs';
 
 process.chdir(fileURLToPath(new URL('.', import.meta.url)));
 process.umask(0o077);
@@ -132,15 +133,17 @@ const files = {
   'style.css':['text/css', readFileSync('style.css')],
   'hls.js':['text/javascript',readFileSync('node_modules/hls.js/dist/hls.min.js')],
 };
-async function handle(req,res) {
+// isPublic: the request came in on the public entrance (自助公网直播), through cloudflared.
+async function handle(req,res,isPublic=false) {
   function reply(status, body, type='application/json') {
     res.writeHead(status, {'Content-Type':type, 'Cache-Control':'no-store','Referrer-Policy':'no-referrer',
       'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY'});
     res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
   }
   const url = new URL(req.url, origin);
+  if (isPublic && viewerName(url.pathname, viewer) === null) return reply(404,'请使用直播间链接','text/plain; charset=utf-8');
   if (url.pathname === '/health') return reply(ready ? 200 : 503,{ready,live,realtime,paired:!!source});
-  const owner = url.pathname.startsWith(setup);
+  const owner = !isPublic && url.pathname.startsWith(setup);
   if (!owner && !url.pathname.startsWith(viewer)) return reply(404,'请使用试播间链接','text/plain; charset=utf-8');
   const name = url.pathname.slice((owner ? setup : viewer).length);
   if (owner && name === 'gift-show' && req.method === 'GET') {
@@ -148,12 +151,13 @@ async function handle(req,res) {
     return reply(200,{code:0,data:await api('console/gift-show?avatar='+encodeURIComponent(source.avatar_id))});
   }
   if (req.method === 'POST') {
-    if (req.headers.origin !== origin || req.headers['content-type'] !== 'application/json') return reply(403,{});
+    if (!sameOrigin(req,isPublic,origin) || req.headers['content-type'] !== 'application/json') return reply(403,{});
     let raw = '';
     for await (const chunk of req) { raw += chunk; if (raw.length > (name === 'watch' ? 65536 : name === 'gift-show' ? 16384 : 2048)) return reply(413,{}); }
     let input;
     try { input = JSON.parse(raw); } catch { return reply(400,{}); }
-    if (name === 'watch' && live && realtime && typeof input?.sdp === 'string') {
+    // realtime media goes over LAN UDP, which the tunnel does not carry: public viewers play HLS
+    if (name === 'watch' && !isPublic && live && realtime && typeof input?.sdp === 'string') {
       const generation = preview;
       const answer = await fetch('http://127.0.0.1:18254/preview/whep', {
         method:'POST', headers:{'Content-Type':'application/sdp'}, body:input.sdp, signal:AbortSignal.timeout(6500),
@@ -193,11 +197,12 @@ async function handle(req,res) {
     if (name !== 'send' || !interaction || !live || !source) return reply(409,{error:'请等主播开播并开启互动'});
     const event = parse(input);
     if (!event) return reply(400,{error:'请检查昵称和消息长度'});
-    if (!room.add(event,req.socket.remoteAddress)) return reply(429,{error:'消息有点多，稍等几秒再试'});
+    if (!room.add(event,clientKey(req,isPublic))) return reply(429,{error:'消息有点多，稍等几秒再试'});
     return reply(200,{ok:true});
   }
   if (name === 'status') return reply(200, {
-    live, realtime, preview, correction, format, cropLeft, paired:!!source, interaction, host:source && profile?.name || '千颜主播', messages:room.messages,
+    live, realtime:realtime && !isPublic, preview:isPublic ? null : preview, compatOnly:isPublic,
+    correction, format, cropLeft, paired:!!source, interaction, host:source && profile?.name || '千颜主播', messages:room.messages,
     ...(owner ? {server:'rtmp://' + addr + '/live',key:keys.key,viewer:origin + viewer,tracks,webSearch:room.webSearch,
       avatar:source?.avatar_id || null} : {}),
   });
@@ -211,3 +216,5 @@ async function handle(req,res) {
   reply(404,{});
 }
 http.createServer((req,res)=>handle(req,res).catch(()=>{res.writeHead(502);res.end();})).listen(18250,addr);
+// Loopback only: what reaches it comes through cloudflared, which the avatar service starts for 自助公网直播.
+http.createServer((req,res)=>handle(req,res,true).catch(()=>{res.writeHead(502);res.end();})).listen(PUBLIC_PORT,'127.0.0.1');

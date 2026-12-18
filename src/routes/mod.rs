@@ -10,6 +10,7 @@ mod live_chat;
 mod local_guard;
 mod gift_show;
 mod rehearsal;
+mod public_live;
 pub mod vision;
 
 use axum::{

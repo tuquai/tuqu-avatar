@@ -470,7 +470,7 @@ pub const PROVIDERS: &[ProviderSpec] = &[
 
 /// Names a key may be saved under: every provider, plus tuqu.ai's.
 pub fn key_names() -> impl Iterator<Item = &'static str> {
-    PROVIDERS.iter().map(|p| p.id).chain(["tuqu"])
+    PROVIDERS.iter().map(|p| p.id).chain(["tuqu", "cloudflare"])
 }
 
 pub fn is_key_name(name: &str) -> bool {
@@ -478,6 +478,15 @@ pub fn is_key_name(name: &str) -> bool {
 }
 
 pub const TUQU_ENV: &str = "TUQU_API_KEY";
+pub const CLOUDFLARE_ENV: &str = "CLOUDFLARE_API_TOKEN";
+
+/// The environment variable a key falls back to when the settings page has none.
+fn key_env(name: &str) -> &'static str {
+    match name {
+        "cloudflare" => CLOUDFLARE_ENV,
+        _ => provider_spec(name).map(|p| p.env).unwrap_or(TUQU_ENV),
+    }
+}
 pub const TUQU_SIGNUP_URL: &str = "https://tuqu.ai/login?mode=register";
 pub const TUQU_KEYS_URL: &str = "https://tuqu.ai/keys";
 
@@ -569,6 +578,9 @@ pub struct SettingsData {
     /// 画质 on the settings page: what the picture may take of the GPU and CPU.
     #[serde(default)]
     pub video_quality: VideoQuality,
+    /// The VoxCPM speech service on the settings page; empty uses VOXCPM_URL or the local port.
+    #[serde(default)]
+    pub voxcpm_url: String,
 }
 
 impl SettingsData {
@@ -594,6 +606,7 @@ impl SettingsData {
             host_mode: HostMode::Api,
             pi: PiSettings::default(),
             video_quality: VideoQuality::High,
+            voxcpm_url: String::new(),
         }
     }
 }
@@ -613,6 +626,15 @@ impl SettingsStore {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Where speech goes: the settings page's address, else VOXCPM_URL, else the local port.
+    pub fn voxcpm_url(&self) -> String {
+        let saved = self.load().voxcpm_url;
+        crate::services::voxcpm::pick_voxcpm_url(
+            Some(saved.as_str()).filter(|s| !s.is_empty()),
+            env::var("VOXCPM_URL").ok(),
+        )
     }
 
     pub fn load(&self) -> SettingsData {
@@ -660,6 +682,9 @@ impl SettingsStore {
             .and_then(VideoQuality::parse)
         {
             out.video_quality = quality;
+        }
+        if let Some(url) = raw_val.get("voxcpm_url").and_then(|v| v.as_str()) {
+            out.voxcpm_url = check_voxcpm_url(url).unwrap_or_default();
         }
         if let Some(pi_obj) = raw_val.get("pi").and_then(|v| v.as_object()) {
             if let Some(p) = pi_obj.get("provider").and_then(|v| v.as_str()) {
@@ -721,8 +746,7 @@ impl SettingsStore {
                 return v.clone();
             }
         }
-        let env_name = provider_spec(name).map(|p| p.env).unwrap_or(TUQU_ENV);
-        env::var(env_name).unwrap_or_default()
+        env::var(key_env(name)).unwrap_or_default()
     }
 
     pub fn base_url(&self, provider: &str, settings: Option<&SettingsData>) -> String {
@@ -882,6 +906,8 @@ impl SettingsStore {
             "host_modes": HOST_MODES,
             "video_quality": settings.video_quality.as_str(),
             "video_qualities": VIDEO_QUALITIES,
+            "voxcpm_url": settings.voxcpm_url,
+            "voxcpm_url_default": crate::services::voxcpm::default_voxcpm_url(),
             "pi": settings.pi,
             "pi_providers": pi_providers,
             "pi_tools": pi_tools,
@@ -943,6 +969,11 @@ impl SettingsStore {
         let mut host_mode = current.host_mode;
         let mut pi = current.pi.clone();
         let mut video_quality = current.video_quality;
+        let mut voxcpm_url = current.voxcpm_url.clone();
+
+        if let Some(url_val) = update.get("voxcpm_url") {
+            voxcpm_url = check_voxcpm_url(&value_to_trimmed_str(url_val))?;
+        }
 
         if let Some(quality_val) = update.get("video_quality") {
             video_quality = quality_val
@@ -1101,6 +1132,7 @@ impl SettingsStore {
             host_mode,
             pi,
             video_quality,
+            voxcpm_url,
         };
         let encoded = serde_json::to_string_pretty(&payload)
             .map_err(|e| format!("序列化设置失败：{e}"))?;
@@ -1161,6 +1193,24 @@ pub fn check_url(provider: &str, value: &str) -> Result<String, String> {
             "{} 的接口地址要以 http:// 或 https:// 开头，例如 {}",
             spec.name, spec.base_url
         ));
+    }
+    Ok(v.to_string())
+}
+
+/// Empty clears the saved address; anything else must be an http(s) URL, kept without a trailing /.
+fn check_voxcpm_url(value: &str) -> Result<String, String> {
+    let v = value.trim().trim_end_matches('/');
+    if v.is_empty() {
+        return Ok(String::new());
+    }
+    let ok = v.chars().count() <= MAX_URL
+        && !v.chars().any(|c| c.is_whitespace())
+        && Url::parse(v)
+            .ok()
+            .map(|u| (u.scheme() == "http" || u.scheme() == "https") && u.host_str().is_some())
+            .unwrap_or(false);
+    if !ok {
+        return Err("语音合成服务地址要以 http:// 或 https:// 开头，例如 http://127.0.0.1:18808".to_string());
     }
     Ok(v.to_string())
 }

@@ -1,7 +1,7 @@
 use axum::{
     Json, Router,
     extract::{Path, State},
-    response::Response,
+    response::{IntoResponse, Response},
     routing::{get, post},
 };
 use serde_json::{Value, json};
@@ -19,6 +19,8 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/settings", get(get_settings).post(post_settings))
         .route("/api/settings/models", post(list_models))
         .route("/api/settings/test", post(test_role))
+        .route("/api/settings/cloudflare/check", post(check_cloudflare))
+        .route("/docs/{name}", get(serve_doc))
         .route("/api/settings/pi/models", post(list_pi_models))
         .route("/api/llm/routes", get(list_routes))
         .route("/api/llm/asks", get(list_asks))
@@ -66,6 +68,9 @@ async fn post_settings(
     if let Some(quality) = body.get("video_quality") {
         update["video_quality"] = quality.clone();
     }
+    if let Some(url) = body.get("voxcpm_url") {
+        update["voxcpm_url"] = url.clone();
+    }
     match state.settings.save(&update) {
         Ok(saved) => {
             // a new key, provider or login: every way may work again
@@ -87,6 +92,31 @@ async fn post_settings(
         }
         Err(e) => json_error(state.pi_auth.redact(&e)),
     }
+}
+
+/// The guides the pages link to (guide.html renders them). Only these: the rest of docs/ is for
+/// the repository, not the browser.
+const SERVED_DOCS: &[&str] = &["cloudflare-tunnel.md"];
+
+async fn serve_doc(State(state): State<Arc<AppState>>, Path(name): Path<String>) -> Response {
+    if !SERVED_DOCS.contains(&name.as_str()) {
+        return (axum::http::StatusCode::NOT_FOUND, "no such guide").into_response();
+    }
+    match std::fs::read_to_string(state.paths.code_root.join("docs").join(&name)) {
+        Ok(text) => (
+            [(axum::http::header::CONTENT_TYPE, "text/markdown; charset=utf-8")],
+            text,
+        )
+            .into_response(),
+        Err(_) => (axum::http::StatusCode::NOT_FOUND, "no such guide").into_response(),
+    }
+}
+
+/// 自助公网直播's token: whether it works and the domains it can use.
+async fn check_cloudflare(State(state): State<Arc<AppState>>) -> Response {
+    let token = state.settings.key("cloudflare", None);
+    let base = state.config_snapshot().cloudflare_api;
+    json_ok(crate::services::cloudflare::check(&state.http_client, &base, &token).await)
 }
 
 async fn get_pi_auth(State(state): State<Arc<AppState>>) -> Response {

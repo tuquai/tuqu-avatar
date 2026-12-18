@@ -118,6 +118,14 @@ pub struct AppConfig {
     pub ref_text: Option<String>,
     pub transport: String,
     pub stun: String,
+    /// Cloudflare API base (自助公网直播); CLOUDFLARE_API_BASE overrides it, tests point it at a mock.
+    pub cloudflare_api: String,
+    /// The cloudflared program 自助公网直播 runs (CLOUDFLARED overrides it).
+    pub cloudflared_bin: String,
+    /// The rehearsal room's HTTP port, for its /health.
+    pub rehearsal_port: u16,
+    /// 自助公网直播 closes after OBS has not pushed for this long.
+    pub public_idle_secs: u64,
     pub max_session: usize,
     pub video_kbps: i64,
     pub video_kbps_max: i64,
@@ -451,6 +459,16 @@ impl AppConfig {
             ref_text,
             transport,
             stun,
+            cloudflare_api: env::var("CLOUDFLARE_API_BASE")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| crate::services::cloudflare::API_BASE.to_string()),
+            cloudflared_bin: env::var("CLOUDFLARED")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "cloudflared".into()),
+            rehearsal_port: 18250,
+            public_idle_secs: 600,
             max_session,
             video_kbps,
             video_kbps_max,
@@ -485,6 +503,10 @@ impl AppConfig {
             ref_text: None,
             transport: "webrtc".into(),
             stun: "stun:stun.freeswitch.org:3478".into(),
+            cloudflare_api: crate::services::cloudflare::API_BASE.to_string(),
+            cloudflared_bin: "cloudflared".into(),
+            rehearsal_port: 18250,
+            public_idle_secs: 600,
             max_session: 1,
             video_kbps: 4000,
             video_kbps_max: 6000,

@@ -29,7 +29,7 @@ use digital_avatar_rust::{
     },
     config::{AppConfig, Paths},
     data::live_hosts::LiveHost,
-    services::voxcpm::write_npy_f32,
+    services::voxcpm::{self, write_npy_f32},
     session::SessionOpt,
     state::AppState,
 };
@@ -923,4 +923,49 @@ async fn the_settings_page_saves_the_video_quality() {
     post_json(&app, "/api/settings", json!({ "block_words": ["广告"] })).await;
     let (_, after) = get_json(&app, "/api/settings").await;
     assert_eq!(after["data"]["video_quality"], "medium");
+}
+
+#[tokio::test]
+async fn the_settings_page_overrides_the_voxcpm_address() {
+    let dir = TempDir::new().unwrap();
+    let paths = init_isolated_repo(dir.path());
+    let state = AppState::new(AppConfig::default_for_tests(&paths), paths.clone()).unwrap();
+    let settings = state.settings.clone();
+    let app = build_app(state);
+
+    let (_, before) = get_json(&app, "/api/settings").await;
+    assert_eq!(before["data"]["voxcpm_url"], "");
+    assert_eq!(before["data"]["voxcpm_url_default"], voxcpm::default_voxcpm_url());
+
+    let (_, bad) = post_json(&app, "/api/settings", json!({ "voxcpm_url": "192.168.1.30:18808" })).await;
+    assert_eq!(bad["code"], -1);
+
+    let (_, saved) =
+        post_json(&app, "/api/settings", json!({ "voxcpm_url": " http://192.168.1.30:18808/ " })).await;
+    assert_eq!(saved["code"], 0);
+    assert_eq!(saved["data"]["voxcpm_url"], "http://192.168.1.30:18808");
+    assert_eq!(settings.voxcpm_url(), "http://192.168.1.30:18808");
+    // a save from elsewhere on the page without it keeps it
+    post_json(&app, "/api/settings", json!({ "block_words": ["广告"] })).await;
+    let (_, after) = get_json(&app, "/api/settings").await;
+    assert_eq!(after["data"]["voxcpm_url"], "http://192.168.1.30:18808");
+
+    // emptied: back to the default
+    let (_, cleared) = post_json(&app, "/api/settings", json!({ "voxcpm_url": "" })).await;
+    assert_eq!(cleared["data"]["voxcpm_url"], "");
+    assert_eq!(settings.voxcpm_url(), voxcpm::default_voxcpm_url());
+}
+
+#[test]
+fn a_voxcpm_address_from_settings_wins_over_the_environment() {
+    assert_eq!(
+        voxcpm::pick_voxcpm_url(Some("http://10.0.0.2:18808"), Some("http://127.0.0.1:18808".into())),
+        "http://10.0.0.2:18808"
+    );
+    assert_eq!(
+        voxcpm::pick_voxcpm_url(None, Some("http://127.0.0.1:19000/".into())),
+        "http://127.0.0.1:19000"
+    );
+    assert_eq!(voxcpm::pick_voxcpm_url(None, Some("  ".into())), "http://127.0.0.1:18808");
+    assert_eq!(voxcpm::pick_voxcpm_url(None, None), "http://127.0.0.1:18808");
 }

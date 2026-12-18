@@ -11,32 +11,45 @@ use crate::state::AppState;
 pub const ANCHOR_TEXT: &str = "大家好，欢迎来到直播间，喜欢主播的朋友点点关注哦。";
 pub const TARGET_SAMPLE_RATE: u32 = 16000;
 
-pub fn voxcpm_url() -> String {
-    env::var("VOXCPM_URL")
-        .ok()
+const BUILTIN_VOXCPM_URL: &str = "http://127.0.0.1:18808";
+
+/// The settings page's address, else VOXCPM_URL, else the built-in local port. The address in
+/// use comes from `SettingsStore::voxcpm_url`; the calls below take it as `base`.
+pub fn pick_voxcpm_url(from_settings: Option<&str>, from_env: Option<String>) -> String {
+    from_settings
+        .map(str::to_string)
+        .or(from_env)
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "http://127.0.0.1:18808".to_string())
+        .unwrap_or_else(|| BUILTIN_VOXCPM_URL.to_string())
+        .trim()
         .trim_end_matches('/')
         .to_string()
 }
 
+/// What is used while the settings page leaves the address empty.
+pub fn default_voxcpm_url() -> String {
+    pick_voxcpm_url(None, env::var("VOXCPM_URL").ok())
+}
+
 pub async fn add_voice(
+    base: &str,
     audio_bytes: Vec<u8>,
     filename: String,
     content_type: String,
     name: String,
 ) -> Result<Value, String> {
-    add_voice_reference(audio_bytes, filename, content_type, name, None).await
+    add_voice_reference(base, audio_bytes, filename, content_type, name, None).await
 }
 
 pub async fn add_voice_reference(
+    base: &str,
     audio_bytes: Vec<u8>,
     filename: String,
     content_type: String,
     name: String,
     reference_text: Option<&str>,
 ) -> Result<Value, String> {
-    let url = format!("{}/api/voices", voxcpm_url());
+    let url = format!("{base}/api/voices");
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(180))
         .build()
@@ -76,9 +89,9 @@ pub async fn add_voice_reference(
     Ok(body)
 }
 
-pub async fn design_voice_wav(text: &str, description: &str, seed: u32) -> Result<Vec<u8>, String> {
+pub async fn design_voice_wav(base: &str, text: &str, description: &str, seed: u32) -> Result<Vec<u8>, String> {
     let response = reqwest::Client::builder().timeout(Duration::from_secs(180)).build()
-        .map_err(|e| e.to_string())?.post(format!("{}/api/voice-design", voxcpm_url()))
+        .map_err(|e| e.to_string())?.post(format!("{base}/api/voice-design"))
         .form(&[("text", text), ("description", description), ("seed", &seed.to_string())])
         .send().await.map_err(|e| format!("voxcpm-tts unreachable: {e}"))?;
     let status = response.status();
@@ -94,6 +107,7 @@ pub async fn design_voice_wav(text: &str, description: &str, seed: u32) -> Resul
 }
 
 pub async fn lock_designed_voice(
+    base: &str,
     seed: i64,
     description: &str,
     text: &str,
@@ -102,7 +116,7 @@ pub async fn lock_designed_voice(
     if seed < 0 {
         return Err("seed 不能是负数".to_string());
     }
-    let url = format!("{}/api/voices/from-design", voxcpm_url());
+    let url = format!("{base}/api/voices/from-design");
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(180))
         .build()
@@ -256,13 +270,13 @@ pub fn read_npy_f32(path: &Path) -> Option<Vec<f32>> {
 /// `description`. `style` (how to say it, e.g. "开心地") goes with a saved voice only: a designed
 /// voice is all description already. Returns the response with its sample rate and seed.
 async fn open_voxcpm2(
+    base: &str,
     text: &str,
     voice_id: Option<&str>,
     description: Option<&str>,
     seed: Option<i64>,
     style: Option<&str>,
 ) -> Result<(reqwest::Response, u32, Option<i64>), String> {
-    let base = voxcpm_url();
     let (url, mut form) = if let Some(vid) = voice_id.filter(|s| !s.trim().is_empty()) {
         (
             format!("{base}/api/voice-clone/stream"),
@@ -407,13 +421,14 @@ pub struct StreamedSynth {
 }
 
 pub async fn stream_voxcpm2(
+    base: &str,
     text: &str,
     voice_id: Option<&str>,
     description: Option<&str>,
     seed: Option<i64>,
     style: Option<&str>,
 ) -> Result<StreamedSynth, String> {
-    let (resp, sr, out_seed) = open_voxcpm2(text, voice_id, description, seed, style).await?;
+    let (resp, sr, out_seed) = open_voxcpm2(base, text, voice_id, description, seed, style).await?;
     let (tx, source) = crate::services::playback::SpeechSource::channel();
     let (finished, done) = tokio::sync::oneshot::channel();
     tokio::spawn(async move {
@@ -442,12 +457,13 @@ pub async fn stream_voxcpm2(
 }
 
 pub async fn synthesize_voxcpm2(
+    base: &str,
     text: &str,
     voice_id: Option<&str>,
     description: Option<&str>,
     seed: Option<i64>,
 ) -> Result<SynthResult, String> {
-    let (resp, sr, out_seed) = open_voxcpm2(text, voice_id, description, seed, None).await?;
+    let (resp, sr, out_seed) = open_voxcpm2(base, text, voice_id, description, seed, None).await?;
     let mut decoder = WavPcmDecoder::default();
     let mut resampler = StreamResampler::new(sr, TARGET_SAMPLE_RATE);
     let mut pcm_16k = Vec::new();
@@ -480,6 +496,7 @@ pub fn start_fill_phrases(
 
     let eng = engine.to_string();
     let vid = voice_id.to_string();
+    let base = state.settings.voxcpm_url();
     tokio::spawn(async move {
         let mut done = 0;
         let mut failed = 0;
@@ -491,7 +508,7 @@ pub fn start_fill_phrases(
                     tokio::time::sleep(Duration::from_millis(250)).await;
                 }
                 async {
-                    let result = synthesize_voxcpm2(&line, Some(&vid), None, None).await?;
+                    let result = synthesize_voxcpm2(&base, &line, Some(&vid), None, None).await?;
                     if result.pcm_16k.is_empty() {
                         return Err("没有合成出音频".into());
                     }

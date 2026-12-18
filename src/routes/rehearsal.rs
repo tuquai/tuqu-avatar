@@ -34,13 +34,21 @@ fn setup_url(state: &AppState, avatar: &str) -> Option<url::Url> {
 }
 
 /// The room's address, push key and phone link, from the files the room writes at startup.
-struct Room {
-    ip: std::net::IpAddr,
+pub(super) struct Room {
+    pub ip: std::net::IpAddr,
     key: String,
+    /// viewers open /r/<id>/
+    pub id: String,
     viewer: String,
 }
 
-fn room(state: &AppState) -> Option<Room> {
+impl Room {
+    pub fn health(&self, state: &AppState) -> String {
+        format!("http://{}:{}/health", self.ip, state.config_snapshot().rehearsal_port)
+    }
+}
+
+pub(super) fn room(state: &AppState) -> Option<Room> {
     let dir = state.paths.repo_root.join("data/rehearsal");
     let config = read_json_object(&dir.join("local.yml"))?;
     let ip = config.get("rtmpAddress")?.as_str()?.parse::<SocketAddr>().ok()?.ip();
@@ -51,10 +59,12 @@ fn room(state: &AppState) -> Option<Room> {
             .filter(|k| k.len() == 32 && k.bytes().all(|b| b.is_ascii_hexdigit()))
             .map(str::to_string)
     };
+    let id = hex("room")?;
     Some(Room {
         ip,
         key: hex("key")?,
-        viewer: format!("http://{ip}:18250/r/{}/", hex("room")?),
+        viewer: format!("http://{ip}:18250/r/{id}/"),
+        id,
     })
 }
 
@@ -70,7 +80,7 @@ pub(super) async fn target(State(state): State<Arc<AppState>>, headers: HeaderMa
         );
     };
     let health = reqwest::Client::new()
-        .get(format!("http://{}:18250/health", room.ip))
+        .get(room.health(&state))
         .timeout(std::time::Duration::from_secs(2))
         .send()
         .await;

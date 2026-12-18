@@ -140,7 +140,7 @@ async fn synthesize(state: &AppState, text: &str, opts: &TurnOptions, style: Opt
             return Speech::whole(cached, seed_in);
         }
     }
-    match stream_voxcpm2(text, voice_id, description, seed_in, style).await {
+    match stream_voxcpm2(&state.settings.voxcpm_url(), text, voice_id, description, seed_in, style).await {
         Ok(synth) => {
             if serialize_gpu() {
                 // Without CUDA MPS (WSL2 /dev/dxg), let VoxCPM finish its GPU burst before Ditto
@@ -1422,7 +1422,7 @@ fn start_filler(
         return None;
     }
     let watched = Arc::downgrade(session);
-    state.fillers.fill_in_background(voice_id, texts.clone(), move || {
+    state.fillers.fill_in_background(state.settings.voxcpm_url(), voice_id, texts.clone(), move || {
         watched.upgrade().is_none_or(|s| !*s.speaking.lock().unwrap())
     });
     let (text, audio) = state.fillers.pick(voice_id, &texts)?;

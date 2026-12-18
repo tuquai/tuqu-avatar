@@ -31,6 +31,9 @@ fn now_secs() -> f64 {
 #[derive(Debug, Clone)]
 pub struct SessionOpt {
     pub obs_pair: Option<String>,
+    /// When 一键配置 wrote this OBS source (ms; 0 for a source set up before it was sent): the
+    /// latest configuration wins the place.
+    pub obs_rev: u64,
     pub sessionid: String,
     pub model: String,
     pub avatar_id: String,
@@ -48,6 +51,7 @@ impl SessionOpt {
     pub fn from_config(cfg: &AppConfig, sessionid: &str, avatar_override: Option<String>) -> Self {
         Self {
             obs_pair: None,
+            obs_rev: 0,
             sessionid: sessionid.to_string(),
             model: cfg.model.clone(),
             avatar_id: avatar_override
@@ -88,6 +92,8 @@ impl SessionOpt {
 pub struct SessionSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub obs_pair: Option<String>,
+    #[serde(skip)]
+    pub obs_rev: u64,
     pub sessionid: String,
     pub speaking: bool,
     pub recording: bool,
@@ -441,6 +447,7 @@ impl AvatarSession {
     pub fn summary(&self) -> SessionSummary {
         SessionSummary {
             obs_pair: self.opt.obs_pair.clone(),
+            obs_rev: self.opt.obs_rev,
             sessionid: self.opt.sessionid.clone(),
             speaking: self.is_speaking(),
             recording: self.is_recording(),

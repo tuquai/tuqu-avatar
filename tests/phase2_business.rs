@@ -609,6 +609,60 @@ async fn console_connect_takes_over_a_session_left_open() {
     assert!(state.sessions.has_session(new));
 }
 
+async fn obs_offer(app: &axum::Router, sdp: &str, pair: &str, rev: Option<u64>) -> Value {
+    let mut body = json!({ "sdp": sdp, "type": "offer", "obs_pair": pair });
+    if let Some(rev) = rev {
+        body["obs_rev"] = json!(rev.to_string());
+    }
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/console/obs/offer")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    req_json(app, request).await.1
+}
+
+#[tokio::test]
+async fn the_latest_configured_obs_source_takes_the_place() {
+    // OBS kept an old browser source running (another scene, or restored on restart): it held the
+    // only place and the source just set up by 一键配置 stayed on 「主播正在重连…」
+    let (_dir, state, app) = setup_test_env();
+    let sdp = generate_client_sdp_offer().await;
+    let old_pair = "4dd86df74b284de80c375f57c8cca30c";
+    let new_pair = "abf30898bcf5ceca149c92d7cf5998d7";
+
+    let old = obs_offer(&app, &sdp, old_pair, None).await["sessionid"].as_str().unwrap().to_string();
+    let new = obs_offer(&app, &sdp, new_pair, Some(1_766_000_000_000)).await;
+    assert_eq!(new["type"], "answer", "a later configuration takes over");
+    let new_sid = new["sessionid"].as_str().unwrap().to_string();
+    assert!(!state.sessions.has_session(&old), "the old source's session is ended");
+
+    let back = obs_offer(&app, &sdp, old_pair, None).await;
+    assert_eq!(back["busy"], true, "the old source does not take it back");
+    assert_eq!(back["superseded"], true);
+    assert!(state.sessions.has_session(&new_sid));
+
+    let older = obs_offer(&app, &sdp, new_pair, Some(1_765_000_000_000)).await;
+    assert_eq!(older["superseded"], true, "an earlier configuration of the same pairing waits too");
+
+    let again = obs_offer(&app, &sdp, new_pair, Some(1_766_000_000_000)).await;
+    assert_eq!(again["type"], "answer", "the same source reconnecting replaces its own stale session");
+    assert!(!state.sessions.has_session(&new_sid));
+}
+
+#[tokio::test]
+async fn an_obs_source_does_not_take_a_viewers_place() {
+    let (_dir, state, app) = setup_test_env();
+    let sdp = generate_client_sdp_offer().await;
+    let viewer = offer(&app, json!({ "sdp": sdp, "type": "offer" })).await["sessionid"].as_str().unwrap().to_string();
+
+    let obs = obs_offer(&app, &sdp, "abf30898bcf5ceca149c92d7cf5998d7", Some(1_766_000_000_000)).await;
+    assert_eq!(obs["busy"], true);
+    assert_ne!(obs["superseded"], true);
+    assert!(state.sessions.has_session(&viewer));
+}
+
 fn assert_mp4_playback(path: &Path) {
     let audio = Command::new("ffmpeg").args(["-v","error","-i"]).arg(path)
         .args(["-map","0:a:0","-f","s16le","-"]).output().unwrap();
