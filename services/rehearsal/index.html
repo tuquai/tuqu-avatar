@@ -3,12 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#090f18">
-<title>图趣千颜 · 局域网试播间</title>
+<meta name="theme-color" content="#000000">
+<title>图趣千颜 · 直播间</title>
 <link rel="stylesheet" href="style.css">
 <script src="hls.js" defer></script>
 <link rel="stylesheet" href="gift-show.css">
 <script src="gift-show.js" defer></script>
+<script src="icons.js" defer></script>
 <script src="room.js" defer></script>
 </head>
 <body>
@@ -50,7 +51,17 @@
       <p id="sourceHint" role="status"></p>
     </section>
     <section class="card">
-      <h2>04　实时播放口型校准</h2>
+      <h2>04　直播间设置</h2>
+      <p>观众进来先看到标题，公告固定在评论区最上面。下一场直播也会保留。</p>
+      <label for="roomTitleInput">标题（最多 24 个字）</label>
+      <div class="field"><input id="roomTitleInput" maxlength="24" placeholder="例如：露娜的晚间小舞台"></div>
+      <label for="roomNoticeInput">公告（最多 80 个字）</label>
+      <div class="field"><input id="roomNoticeInput" maxlength="80" placeholder="例如：每晚八点开播，弹幕提问主播都会回"></div>
+      <button id="saveProfile">保存</button> <span id="profileMsg" role="status"></span>
+      <p>评论旁边的「禁言」会删掉这位观众本场的评论，并让他本场不能再发。</p>
+    </section>
+    <section class="card">
+      <h2>05　实时播放口型校准</h2>
       <p>只开一个试播页的声音。校准影响本场所有实时观众。若声音比嘴快，向右调；若嘴先动，向左调。建议每次调整 50 至 100 毫秒。</p>
       <label for="offset" id="adjust">原始同步</label>
       <input id="offset" style="width:100%;accent-color:var(--green)" type="range" min="-1000" max="1000" step="50" value="0">
@@ -67,18 +78,52 @@
   </section>
   <section id="stage">
     <video id="video" muted autoplay playsinline webkit-playsinline></video>
-    <div class="shade"></div>
-    <header><strong id="host">图趣千颜</strong><small id="state">连接中</small></header>
+    <div id="danmaku" aria-hidden="true"></div>
+    <div id="hearts" aria-hidden="true"></div>
+    <header>
+      <div class="host">
+        <span class="face" id="face" aria-hidden="true">千</span>
+        <div><strong id="host">图趣千颜</strong><small id="likes">0 本场点赞</small></div>
+      </div>
+      <div class="right">
+        <button class="board" id="boardOpen" aria-label="本场礼物榜"><span id="boardFaces"></span></button>
+        <span class="chip" id="viewers" aria-label="在线人数"><i data-icon="users"></i><b>1</b></span>
+      </div>
+    </header>
+    <div class="sub"><span id="roomTitle" hidden></span><small id="state">连接中</small></div>
     <div id="empty"><div class="wave"><b></b><b></b><b></b><b></b><b></b></div>
     <h2 id="title">等待 OBS 开播</h2><p id="detail">收到画面后自动播放，无需刷新</p></div>
     <button id="recover" hidden>回到实时</button>
     <button id="unmute" hidden>开启声音</button>
     <footer>
+      <div id="banners" aria-live="polite"></div>
+      <div id="arrival" aria-live="polite"></div>
+      <div id="pinned" hidden><i data-icon="notice"></i><span id="pinnedText"></span></div>
       <div id="messages" aria-live="polite"></div>
-      <div class="notice" id="notice" role="status">同一局域网可见 · 模拟礼物免费</div>
-      <div class="gifts"><button data-gift="玫瑰">🌹 玫瑰</button><button data-gift="星星">⭐ 星星</button><button data-gift="小蛋糕">🍰 小蛋糕</button></div>
-      <form><input id="nick" maxlength="12" placeholder="昵称" aria-label="昵称"><input id="comment" maxlength="100" autocomplete="off" placeholder="和主播聊聊…" aria-label="弹幕" required><button>发送</button></form>
+      <p id="replying" hidden></p>
+      <div class="notice" id="notice" role="status"></div>
+      <form>
+        <input id="nick" maxlength="12" placeholder="昵称" aria-label="昵称" autocomplete="nickname">
+        <input id="comment" maxlength="100" autocomplete="off" placeholder="说点什么…" aria-label="弹幕" required>
+        <button class="send" aria-label="发送">发送</button>
+      </form>
+      <div class="bar">
+        <button class="round" id="danmakuToggle" aria-pressed="true" aria-label="飘屏弹幕"><i data-icon="danmaku"></i></button>
+        <button class="round" id="giftOpen" aria-label="送礼物"><i data-icon="gift"></i></button>
+        <button class="round" id="share" aria-label="分享直播间"><i data-icon="share"></i></button>
+        <button class="round like" id="like" aria-label="点赞"><i data-icon="heart"></i></button>
+      </div>
     </footer>
+    <div class="sheet" id="giftSheet" hidden role="dialog" aria-modal="true" aria-labelledby="giftTitle">
+      <div class="head"><h2 id="giftTitle">送礼物</h2><small>模拟礼物，免费</small><button class="round" data-close aria-label="关闭"><i data-icon="close"></i></button></div>
+      <div class="grid" id="giftGrid"></div>
+      <p class="hint">连续点同一个礼物会连击，主播在连击结束后一起感谢。</p>
+    </div>
+    <div class="sheet" id="boardSheet" hidden role="dialog" aria-modal="true" aria-labelledby="boardTitle">
+      <div class="head"><h2 id="boardTitle">本场礼物榜</h2><button class="round" data-close aria-label="关闭"><i data-icon="close"></i></button></div>
+      <ol id="boardList"></ol>
+      <p class="hint" id="boardEmpty">还没有人送礼物。</p>
+    </div>
   </section>
 </main>
 </body>

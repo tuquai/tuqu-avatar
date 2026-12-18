@@ -71,6 +71,9 @@ button:active { transform: scale(0.98); }
 button:disabled { opacity: .4; cursor: not-allowed; }
 button.primary { background: var(--signal); border-color: var(--signal); color: var(--signal-ink); font-weight: 700; }
 button.danger { border-color: #ff8a8066; color: var(--bad); }
+.toggles { display: flex; flex-wrap: wrap; gap: 16px; }
+label.chk { display: inline-flex; align-items: center; gap: 6px; color: var(--dim); cursor: pointer; user-select: none; }
+label.chk input { accent-color: var(--signal); }
 .public { margin-top: 24px; padding-top: 24px; border-top: 1px solid var(--line); }
 .public h3 { margin: 0 0 8px; font-size: 14px; line-height: 20px; font-weight: 700; }
 .public #pubSub { width: 160px; flex: none; }
@@ -186,7 +189,6 @@ pre { margin: 12px 0 0; padding: 12px; background: var(--panel-2); border: 1px s
     </div>
     <div class="actions">
       <button class="primary" id="btnSetup" disabled>一键配置 OBS</button>
-      <a href="/console.html#obsPanel" target="lt-console" class="hint" style="align-self:center;margin:0">去预览页配对 OBS，让主播说话、接弹幕 ↗</a>
     </div>
     <ul class="log" id="setupLog"></ul>
     <p class="hint" id="setupMsg" role="status"></p>
@@ -272,7 +274,7 @@ pre { margin: 12px 0 0; padding: 12px; background: var(--panel-2); border: 1px s
 
   <section aria-labelledby="h-chat">
     <h2 id="h-chat"><span class="no">05</span>弹幕与礼物</h2>
-    <p class="lead">主播在直播中用语音回复弹幕、感谢礼物。先选弹幕从哪里来，再到预览页开启互动。</p>
+    <p class="lead">主播在直播中用语音回复弹幕、感谢礼物。先选弹幕从哪里来，再在下面开启互动。</p>
     <p class="kicker">01 / 弹幕来源</p>
     <div class="seg four" role="radiogroup" aria-label="弹幕来源">
       <label><input type="radio" name="src" value="tikfinity">TikTok<small>TikFinity</small></label>
@@ -299,9 +301,21 @@ pre { margin: 12px 0 0; padding: 12px; background: var(--panel-2); border: 1px s
       <p class="hint" id="srcMsg" role="status"></p>
     </div>
     <p class="kicker" style="margin-top:24px">02 / 开启互动</p>
+    <div class="toggles">
+      <label class="chk"><input id="liveReply" type="checkbox" checked> 自动回弹幕</label>
+      <label class="chk"><input id="liveThanks" type="checkbox" checked> 自动谢礼物</label>
+      <label class="chk"><input id="liveSearch" type="checkbox" autocomplete="off"> 弹幕联网搜索</label>
+    </div>
+    <div class="actions" style="margin-top:12px">
+      <button class="primary" id="liveStart" disabled>开启互动</button>
+      <button id="liveTest" disabled>模拟送礼</button>
+    </div>
+    <p class="hint" id="liveState" role="status"></p>
+    <p class="hint" id="liveLast"></p>
     <ol class="steps">
-      <li>在 <a href="/console.html#obsPanel" target="lt-console">预览页</a> 配对 OBS，选好自动回弹幕、自动谢礼物，点「开启互动」。直播时保持预览页打开，只开一个。</li>
-      <li>弹幕回复调用直播回复 API，可能产生模型费用。礼物优先，连送结束后合并感谢。</li>
+      <li>互动作用于 OBS 里的主播，不用打开预览页。直播时保持这个页面打开，只开一个，否则主播会回复两次。</li>
+      <li>本机试播间和公网直播间的弹幕、礼物由试播间自己转给主播，不需要在这里开启。</li>
+      <li>弹幕回复调用直播回复 API，可能产生模型费用。礼物优先，连送结束后合并感谢。弹幕联网搜索会增加等待时间和费用。</li>
     </ol>
     <p class="kicker" style="margin-top:24px">03 / 礼物后的表演</p>
     <p class="hint" style="margin:0 0 12px">每位主播各一份，本机试播间的模拟礼物也用它。表演跟着上面「主播画面」选的主播。</p>
@@ -324,6 +338,7 @@ pre { margin: 12px 0 0; padding: 12px; background: var(--panel-2); border: 1px s
 
 <script src="/gift-show.js"></script>
 <script src="/live-events.js"></script>
+<script src="/live-console.js"></script>
 <script type="module">
 import { ObsClient, setupObs, setStreamTarget } from '/obs-ws.mjs';
 import { PLATFORMS } from '/stream-platforms.mjs';
@@ -343,15 +358,16 @@ let rehearsal = null;    // { server, key, viewer, running, ... }
 let platform = null;     // the chosen card
 let statusTimer = null, lastBytes = null;
 
-// The console's OBS pairing id: the browser source carries it, so the console can drive the session.
-function pairId() {
-  let id = null;
-  try { id = JSON.parse(localStorage.getItem('desk.obsPair')); } catch {}
-  if (!id) {
-    id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
-    try { localStorage.setItem('desk.obsPair', JSON.stringify(id)); } catch {}
-  }
-  return id;
+// The OBS pairing id: OBS's browser source carries it, so this page finds the avatar in OBS and
+// answers comments through it. The server keeps the one id, so every address and browser this page
+// is opened in agrees; an id this browser put in OBS before becomes it the first time.
+let obsPair = '';
+async function loadPair() {
+  let local = '';
+  try { local = JSON.parse(localStorage.getItem('desk.obsPair')) || ''; } catch {}
+  const d = await (await fetch('/api/console/obs/pair?' + new URLSearchParams({ candidate: local }), { cache: 'no-store' })).json();
+  if (d.code !== 0) throw new Error(d.msg);
+  obsPair = d.data.pair;
 }
 const orient = () => document.querySelector('input[name="orient"]:checked').value;
 const size = (o = orient()) => (o === '16:9' ? { width: 1280, height: 720 } : { width: 720, height: 1280 });
@@ -366,13 +382,13 @@ function sourceOrigin() {
 function sourceUrl() {
   const url = new URL('/obs.html', sourceOrigin());
   url.search = new URLSearchParams({
-    avatar: $('avatar').value, aspect: orient(), fit: orient() === '9:16' ? 'cover' : 'contain', clean: '1', pair: pairId(),
+    avatar: $('avatar').value, aspect: orient(), fit: orient() === '9:16' ? 'cover' : 'contain', clean: '1', pair: obsPair,
     rev: String(Date.now()),
   });
   return url.href;
 }
 function refreshSource() {
-  $('sourceUrl').value = $('avatar').value ? sourceUrl() : '';
+  $('sourceUrl').value = $('avatar').value && obsPair ? sourceUrl() : '';
   $('rehearseSetup').href = '/api/console/rehearsal?' + new URLSearchParams({ avatar: $('avatar').value });
   refreshButtons();
 }
@@ -387,27 +403,40 @@ function refreshButtons() {
 
 // ---- 01 OBS
 const saved = store.get('stream.obs', null);
+// Not remembered, the password still lasts for this tab, so a refresh reconnects by itself.
+const TAB_PASS = 'stream.obsPass';
+const tabPass = { get() { try { return sessionStorage.getItem(TAB_PASS) || ''; } catch { return ''; } },
+  set(v) { try { sessionStorage.setItem(TAB_PASS, v); } catch {} } };
 if (saved) {
   $('obsUrl').value = saved.url || $('obsUrl').value;
   if (saved.password) { $('obsPass').value = saved.password; $('obsRemember').checked = true; }
+  else $('obsPass').value = tabPass.get();
 }
 function pill(el, text, kind = '') { el.textContent = text; el.className = 'pill' + (kind ? ' ' + kind : ''); }
 
-async function connectObs() {
+// auto: reconnecting by itself when the page opens; the stream in OBS goes on either way.
+async function connectObs(auto = false) {
   const url = $('obsUrl').value.trim(), password = $('obsPass').value;
+  pill($('obsPill'), '连接中…');
   msg($('obsMsg'), '正在连接 OBS…', 'busy');
   $('btnObs').disabled = true;
   try {
     const version = await obs.connect(url, password);
     store.set('stream.obs', { url, password: $('obsRemember').checked ? password : '' });
+    tabPass.set(password);
     pill($('obsPill'), 'OBS ' + version.obsVersion, 'ok');
     const video = await obs.call('GetVideoSettings');
     canvas = { width: video.baseWidth, height: video.baseHeight };
     msg($('obsMsg'), `已连接。OBS 现在的画布是 ${canvas.width}×${canvas.height}。`, 'good');
     pollStatus();
   } catch (e) {
-    pill($('obsPill'), '未连接', 'bad');
-    msg($('obsMsg'), e.message, 'bad');
+    if (auto && !password) {
+      pill($('obsPill'), '未连接');
+      msg($('obsMsg'), '这个页面打开后要重新连接 OBS：填上服务器密码，点「连接 OBS」。勾选「在这个浏览器记住」，以后打开会自动连上。OBS 里的画面和推流不受影响。', 'warn');
+    } else {
+      pill($('obsPill'), '未连接', 'bad');
+      msg($('obsMsg'), (auto ? '自动重连 OBS 失败（OBS 里的画面和推流不受影响）：' : '') + e.message, 'bad');
+    }
   } finally {
     $('btnObs').disabled = false;
     refreshButtons();
@@ -428,16 +457,19 @@ $('btnObs').onclick = () => {
     refreshButtons();
   } else connectObs();
 };
+$('obsPass').oninput = () => { if (!$('obsPass').value) tabPass.set(''); };
 $('obsRemember').onchange = () => {
   if (!$('obsRemember').checked) store.set('stream.obs', { url: $('obsUrl').value.trim(), password: '' });
 };
 
 // ---- 02 avatar and OBS scene
+let personas = {};
 async function loadAvatars() {
   try {
+    await loadPair().catch((e) => msg($('setupMsg'), '读取 OBS 配对失败：' + e.message, 'bad'));
     const d = (await (await fetch('/api/console/status', { cache: 'no-store' })).json()).data;
     httpPort = d.http_port || 0;
-    const names = d.avatar_personas || {};
+    const names = personas = d.avatar_personas || {};
     const list = d.avatars || [];
     $('avatar').innerHTML = list.length
       ? list.map((id) => `<option value="${esc(id)}">${esc(names[id]?.name || id)}</option>`).join('')
@@ -470,6 +502,7 @@ async function configure(o = orient(), { quiet = false } = {}) {
   if (quiet && canvas && canvas.width === want.width && canvas.height === want.height) return;
   $('setupLog').innerHTML = '';
   const step = (text) => { const li = document.createElement('li'); li.textContent = text; $('setupLog').append(li); };
+  if (!obsPair) await loadPair();
   await setupObs(obs, { url: sourceUrl(), ...want }, step);
   canvas = want;
 }
@@ -478,7 +511,7 @@ $('btnSetup').onclick = async () => {
   msg($('setupMsg'), '正在配置 OBS…', 'busy');
   try {
     await configure();
-    msg($('setupMsg'), 'OBS 已配置好。主播画面出现后，去预览页点「配对 OBS」，就能让主播说话、接弹幕。', 'good');
+    msg($('setupMsg'), 'OBS 已配置好。主播画面出现后，到下面「05 弹幕与礼物」开启互动，主播就会回复弹幕、感谢礼物。', 'good');
   } catch (e) {
     msg($('setupMsg'), '没有配置完：' + e.message, 'bad');
   } finally { refreshButtons(); }
@@ -668,7 +701,7 @@ const SOURCE_FOR = { tiktok: 'tikfinity', twitch: 'twitch', youtube: 'ssn', face
 const SOURCE_STEPS = {
   tikfinity: [
     '在这台电脑安装并运行 <a href="https://tikfinity.zerody.one/" target="_blank" rel="noopener">TikFinity 桌面版</a>，开播后在里面连接你的 TikTok 直播间。',
-    '预览页从本机 TikFinity 读弹幕和礼物。浏览器问能否访问本地网络时，选「允许」。',
+    '直播控制台从本机 TikFinity 读弹幕和礼物。浏览器问能否访问本地网络时，选「允许」。',
   ],
   twitch: [
     '填你的 Twitch 频道名，就是 twitch.tv/ 后面那段。',
@@ -678,7 +711,7 @@ const SOURCE_STEPS = {
     '安装 <a href="https://socialstream.ninja/" target="_blank" rel="noopener">Social Stream Ninja</a>（免费开源的浏览器扩展），打开你直播间的聊天页。它支持 YouTube、Facebook、Instagram、X、Kick 等平台，以它的支持列表为准。',
     '在它的 Global settings → Mechanics 里打开「Enable remote API control of extension」和「Send chat messages to API server」。',
     '把 Session ID 填到下面：它的 dock 链接里 session= 后面那段，也可以粘贴整条链接。',
-    '弹幕会经过 Social Stream Ninja 的服务器（io.socialstream.ninja）转发到预览页。',
+    '弹幕会经过 Social Stream Ninja 的服务器（io.socialstream.ninja）转发到直播控制台。',
   ],
   local: [
     '抖音、快手、B 站、视频号、小红书没有给个人主播开放弹幕接口，图趣千颜不内置读取。用任何能读到弹幕的工具或脚本，把弹幕和礼物发到下面的地址，主播就会回应。',
@@ -707,11 +740,12 @@ function checkSource() {
   const ready = LiveEvents.readSource(localStorage);
   const kind = savedSource().kind;
   if (kind === 'twitch' && !ready) msg($('srcMsg'), '频道名要 3–25 位，只含字母、数字和下划线', $('twitchChannel').value ? 'bad' : '');
-  else if (kind === 'ssn' && !ready) msg($('srcMsg'), '填好 Session ID 后，预览页才能开启互动', $('ssnSession').value ? 'bad' : '');
-  else msg($('srcMsg'), '已保存。预览页显示的来源：' + LiveEvents.describe(ready), 'good');
+  else if (kind === 'ssn' && !ready) msg($('srcMsg'), '填好 Session ID 后才能开启互动', $('ssnSession').value ? 'bad' : '');
+  else msg($('srcMsg'), '已保存：' + LiveEvents.describe(ready), 'good');
 }
 function saveSource(change) {
   store.set(LiveEvents.SOURCE_KEY, { ...savedSource(), ...change });
+  live?.sourceChanged();
 }
 for (const radio of document.querySelectorAll('input[name="src"]')) {
   radio.onchange = () => { saveSource({ kind: radio.value }); msg($('srcFollow'), ''); showSource(); };
@@ -738,8 +772,8 @@ $('localTest').onclick = async () => {
     const r = await res.json();
     if (r.code !== 0) throw new Error(r.msg || res.status);
     msg($('srcMsg'), r.data.listening
-      ? '已发送，预览页收到后主播会回应。'
-      : '已发送，但预览页没有在接收：在预览页配对 OBS 后点「开启互动」，再试一次。', r.data.listening ? 'good' : 'warn');
+      ? '已发送，主播收到后会回应。'
+      : '已发送，但还没有开启互动：在下面「02 / 开启互动」点「开启互动」，再试一次。', r.data.listening ? 'good' : 'warn');
   } catch (e) {
     msg($('srcMsg'), '发送失败：' + e.message, 'bad');
   }
@@ -832,7 +866,26 @@ showSource();
 loadAvatars();
 loadRehearsal();
 showStatus(null);
-if (saved) connectObs();  // it worked before: OBS is likely open again
+if (saved) connectObs(true);  // it worked before: OBS is likely open again
+
+// ---- 05 interaction: answer through the avatar in OBS, found by the pairing id
+let obsTarget = null;
+var live = LiveConsole.mount({ target: () => obsTarget });
+async function watchObsSession() {
+  let next = null;
+  try {
+    const d = await (await fetch('/api/admin/sessions', { cache: 'no-store', signal: AbortSignal.timeout(5000) })).json();
+    const ours = obsPair ? (d.data?.sessions || []).filter((s) => s.obs_pair === obsPair) : [];
+    if (ours.length === 1) {
+      const p = personas[ours[0].avatar_id] || {};
+      next = { sessionid: ours[0].sessionid, pair: obsPair, name: p.name || ours[0].avatar_id,
+        persona: p.system_prompt || '', tts: p.voice_id ? { voice_id: p.voice_id } : undefined };
+    }
+  } catch {}
+  if (JSON.stringify(next) !== JSON.stringify(obsTarget)) { obsTarget = next; live.targetChanged(); }
+  setTimeout(watchObsSession, 2000);
+}
+watchObsSession();
 </script>
 </body>
 </html>

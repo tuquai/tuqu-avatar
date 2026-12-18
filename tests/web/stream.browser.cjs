@@ -72,7 +72,7 @@ function mockObs() {
     await page.routeWebSocket(/:4455/, (ws) => obs.route(ws));
     await page.route(base + '/**', (route) => {
       const url = new URL(route.request().url());
-      if (['/stream.html', '/nav.js', '/obs-ws.mjs', '/stream-platforms.mjs', '/gift-show.js', '/gift-show.css', '/live-events.js'].includes(url.pathname)) {
+      if (['/stream.html', '/nav.js', '/obs-ws.mjs', '/stream-platforms.mjs', '/gift-show.js', '/gift-show.css', '/live-events.js', '/live-console.js'].includes(url.pathname)) {
         return route.fulfill({ path: path.join(web, url.pathname.slice(1)), contentType: url.pathname.endsWith('.mjs') ? 'text/javascript' : undefined });
       }
       if (url.pathname === '/api/console/status') {
@@ -86,6 +86,8 @@ function mockObs() {
           : [{ kind: '动作', key: 'heart', label: '比心' }];
         return route.fulfill({ json: { code: 0, data: { choices, show: shows[id] } } });
       }
+      if (url.pathname === '/api/console/obs/pair') return route.fulfill({ json: { code: 0, data: { pair: 'c'.repeat(32) } } });
+      if (url.pathname === '/api/admin/sessions') return route.fulfill({ json: { code: 0, data: { sessions: [] } } });
       if (url.pathname === '/api/stream/rehearsal') {
         return route.fulfill({ json: { code: 0, data: { server: 'rtmp://192.168.1.9:1935/live', key: 'a'.repeat(32),
           viewer: 'http://192.168.1.9:18250/r/' + 'b'.repeat(32) + '/', running: true, live: false, paired: false } } });
@@ -129,7 +131,7 @@ function mockObs() {
     assert.equal(await page.inputValue('#localUrl'), base + '/api/live/events');
     assert.match(await page.textContent('#localExample'), /"kind":"gift"/);
     await page.click('#localTest');
-    await page.waitForFunction(() => document.getElementById('srcMsg').textContent.includes('没有在接收'));
+    await page.waitForFunction(() => document.getElementById('srcMsg').textContent.includes('还没有开启互动'));
     assert.deepEqual(posted, [{ kind: 'chat', name: '测试观众', text: '主播你好，这是一条测试弹幕', platform: 'test' }]);
     await page.click('input[name="src"][value="twitch"] >> xpath=..');
     assert.equal(await page.inputValue('#twitchChannel'), 'some_chan', 'switching back keeps the channel');
@@ -158,6 +160,24 @@ function mockObs() {
     assert.match(await page.locator('#obsMsg').textContent(), /1920×1080/);
     console.log('PASS connects with the password and reads the canvas');
 
+    // 2b. a refresh reconnects by itself, the password not remembered: it lasts for this tab
+    assert.equal(await page.isChecked('#obsRemember'), false);
+    await page.reload();
+    await page.waitForFunction(() => document.getElementById('obsPill').textContent === 'OBS 31.0.2');
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('stream.obs')).password), '', 'not kept in the browser');
+    console.log('PASS a refresh reconnects OBS without remembering the password in the browser');
+
+    // 2c. a new tab has no password: it says how to reconnect and that OBS goes on streaming
+    await page.evaluate(() => sessionStorage.clear());
+    await page.reload();
+    await page.waitForFunction(() => document.getElementById('obsMsg').textContent.includes('要重新连接 OBS'));
+    assert.match(await page.textContent('#obsMsg'), /不受影响/);
+    assert.equal(await page.textContent('#obsPill'), '未连接');
+    await page.fill('#obsPass', PASSWORD);
+    await page.click('#btnObs');
+    await page.waitForFunction(() => document.getElementById('obsPill').textContent === 'OBS 31.0.2');
+    console.log('PASS without the password it explains how to reconnect, and OBS goes on');
+
     // 3. one-click setup: vertical canvas, own scene, paired browser source with OBS audio
     await page.selectOption('#avatar', 'mia');
     await page.waitForSelector('#giftShow [data-key="wave"]');
@@ -177,8 +197,7 @@ function mockObs() {
     assert.equal(src.pathname, '/obs.html');
     assert.equal(src.searchParams.get('avatar'), 'mia');
     assert.match(src.searchParams.get('pair'), /^[0-9a-f]{32}$/);
-    assert.equal(src.searchParams.get('pair'), await page.evaluate(() => JSON.parse(localStorage.getItem('desk.obsPair'))),
-      'the console pairs with the same id');
+    assert.equal(src.searchParams.get('pair'), 'c'.repeat(32), "the server's one pairing id, whatever address this page is on");
     assert.equal(obs.transforms[7].boundsWidth, 720);
     await page.click('#btnSetup');
     await page.waitForFunction(() => document.getElementById('setupMsg').textContent.includes('已配置好'));

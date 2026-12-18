@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
-import { Room, parse, selectSource } from './room.mjs';
+import { Room, GIFTS, parse, selectSource } from './room.mjs';
 import { PUBLIC_PORT, viewerName, clientKey, sameOrigin } from './public.mjs';
 
 process.chdir(fileURLToPath(new URL('.', import.meta.url)));
@@ -53,6 +53,9 @@ process.on('exit', () => { transcode(false); media.kill(); });
 for (const signal of ['SIGTERM','SIGINT']) process.on(signal, () => { exiting = true; transcode(false); media.kill(); });
 
 const room = new Room();
+// the owner's room title and notice, kept between streams and restarts
+const profileFile = dir + '/room.json';
+try { room.setProfile(JSON.parse(readFileSync(profileFile))); } catch {}
 let ready = false, live = false, source = null, profile, tracks = [], busy = false, next = 0;
 let interaction = true;
 async function api(path, body) {
@@ -98,10 +101,20 @@ async function update() {
 }
 update();
 
+// the settings page's blocked words, masked in what the room shows
+async function blockWords() {
+  try {
+    const settings = await api('settings');
+    room.blockWords = [...(settings.block_words || []), ...(settings.block_words_env || [])].filter(w => typeof w === 'string' && w);
+  } catch {}
+  setTimeout(blockWords, 30000);
+}
+blockWords();
+
 async function dispatch() {
   if (!live || !interaction || !source || source.speaking || busy || next > Date.now()) return;
-  const job = room.items.shift();
-  if (!job || job.until < Date.now()) return;
+  const job = room.take();
+  if (!job) return;
   busy = true;
   const {event} = job, {sessionid,obs_pair} = source, generation = room.generation;
   const valid = () => generation === room.generation && sessionid === source?.sessionid && live && interaction;
@@ -117,7 +130,7 @@ async function dispatch() {
   } catch (error) {
     // Viewers get the generic note; the reason (model, login, quota) goes to the service log.
     console.warn('rehearsal interaction failed:', error.message);
-    if (valid()) room.note('提示','互动没有完成，请检查主播连接和回复模型。');
+    if (valid()) room.note('提示','互动没有完成，请检查主播连接和回复模型。',false,{kind:'system'});
   } finally {
     busy = false;
     next = Math.max(Date.now()+1000, next);
@@ -130,6 +143,7 @@ const files = {
   'gift-show.css':['text/css', readFileSync('../../web/gift-show.css')],
   '': ['text/html', readFileSync('index.html')],
   'room.js': ['text/javascript', readFileSync('room.js')],
+  'icons.js': ['text/javascript', readFileSync('icons.js')],
   'style.css':['text/css', readFileSync('style.css')],
   'hls.js':['text/javascript',readFileSync('node_modules/hls.js/dist/hls.min.js')],
 };
@@ -194,18 +208,43 @@ async function handle(req,res,isPublic=false) {
       if (!interaction) { room.items.length = 0; room.generation++; }
       return reply(200,{ok:true});
     }
+    if (owner && name === 'mute' && Number.isInteger(input?.id)) {
+      const muted = room.mute(input.id);
+      return muted === null ? reply(404,{error:'这条评论已经不在了'}) : reply(200,{ok:true,name:muted});
+    }
+    if (owner && name === 'profile') {
+      const profile = room.setProfile(input);
+      if (!profile) return reply(400,{error:'标题最多 24 个字，公告最多 80 个字'});
+      writeFileSync(profileFile, JSON.stringify(profile));
+      return reply(200,{ok:true,...profile});
+    }
+    if (name === 'like') {
+      if (!live) return reply(409,{error:'主播开播后才能点赞'});
+      room.like(clientKey(req,isPublic), input?.count);
+      return reply(200,{ok:true,likes:room.likes});
+    }
     if (name !== 'send' || !interaction || !live || !source) return reply(409,{error:'请等主播开播并开启互动'});
     const event = parse(input);
     if (!event) return reply(400,{error:'请检查昵称和消息长度'});
-    if (!room.add(event,clientKey(req,isPublic))) return reply(429,{error:'消息有点多，稍等几秒再试'});
+    const added = room.add(event,clientKey(req,isPublic));
+    if (added === 'muted') return reply(403,{error:'你已被主播禁言'});
+    if (!added) return reply(429,{error:event.kind === 'gift' ? '礼物送得太快了，歇一下再送' : '消息有点多，稍等几秒再试'});
     return reply(200,{ok:true});
   }
-  if (name === 'status') return reply(200, {
+  if (name === 'status') {
+    // each viewer's poll is its check-in: who is watching, who just came in
+    if (!owner) room.seen(url.searchParams.get('v'), url.searchParams.get('n'));
+    return reply(200, {
     live, realtime:realtime && !isPublic, preview:isPublic ? null : preview, compatOnly:isPublic,
-    correction, format, cropLeft, paired:!!source, interaction, host:source && profile?.name || '千颜主播', messages:room.messages,
+    correction, format, cropLeft, paired:!!source, interaction, host:source && profile?.name || '千颜主播',
+    messages:owner ? room.messages.map(({key,...m}) => ({...m, mutable:!!key})) : room.publicMessages(),
+    title:room.profile.title, notice:room.profile.notice, gifts:GIFTS,
+    viewers:room.viewers(), likes:room.likes, board:room.board(10), arrivals:room.arrivals(),
+    replying:busy || !!source?.speaking,
     ...(owner ? {server:'rtmp://' + addr + '/live',key:keys.key,viewer:origin + viewer,tracks,webSearch:room.webSearch,
       avatar:source?.avatar_id || null} : {}),
   });
+  }
   if (owner && name === 'qr.png') return reply(200, qr, 'image/png');
   if (Object.hasOwn(files,name)) return reply(200,files[name][1],files[name][0]+'; charset=utf-8');
   if (live && /^video\/[\w.-]+\.(m3u8|mp4|m4s|ts)$/.test(name)) {

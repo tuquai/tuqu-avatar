@@ -651,6 +651,56 @@ async fn the_latest_configured_obs_source_takes_the_place() {
     assert!(!state.sessions.has_session(&new_sid));
 }
 
+async fn obs_pair(app: &axum::Router, candidate: Option<&str>, origin: Option<&str>) -> (StatusCode, Value) {
+    let uri = match candidate {
+        Some(c) => format!("/api/console/obs/pair?candidate={c}"),
+        None => "/api/console/obs/pair".into(),
+    };
+    let mut req = Request::builder().uri(uri).header(header::HOST, "192.168.1.9:18231");
+    if let Some(origin) = origin {
+        req = req.header(header::ORIGIN, origin);
+    }
+    req_json(app, req.body(Body::empty()).unwrap()).await
+}
+
+#[tokio::test]
+async fn the_stream_page_and_the_preview_page_share_one_obs_pairing() {
+    // the pairing lived in each page's localStorage: the stream page opened over http and the
+    // preview page over https (or on another computer) had different ids and never paired
+    let (_dir, _state, app) = setup_test_env();
+    let kept = "4dd86df74b284de80c375f57c8cca30c";
+    let (status, first) = obs_pair(&app, Some(kept), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(first["data"]["pair"], kept, "the id a browser already put in OBS is kept");
+    let (_, other) = obs_pair(&app, Some("abf30898bcf5ceca149c92d7cf5998d7"), None).await;
+    assert_eq!(other["data"]["pair"], kept, "every page gets the same one");
+    let (_, plain) = obs_pair(&app, None, None).await;
+    assert_eq!(plain["data"]["pair"], kept);
+
+    let (status, _) = obs_pair(&app, None, Some("https://evil.example")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "not for another site's page");
+}
+
+#[tokio::test]
+async fn the_obs_source_connected_now_decides_the_pairing() {
+    // the browser that asks first may hold another old id than the one in OBS
+    let (_dir, _state, app) = setup_test_env();
+    let sdp = generate_client_sdp_offer().await;
+    let in_obs = "abf30898bcf5ceca149c92d7cf5998d7";
+    assert_eq!(obs_offer(&app, &sdp, in_obs, None).await["type"], "answer");
+    let (_, got) = obs_pair(&app, Some("4dd86df74b284de80c375f57c8cca30c"), None).await;
+    assert_eq!(got["data"]["pair"], in_obs);
+}
+
+#[tokio::test]
+async fn a_new_obs_pairing_is_made_when_no_page_has_one() {
+    let (_dir, _state, app) = setup_test_env();
+    let (_, made) = obs_pair(&app, Some("not-an-id"), None).await;
+    let pair = made["data"]["pair"].as_str().unwrap().to_string();
+    assert!(pair.len() == 32 && pair.bytes().all(|b| b.is_ascii_hexdigit()), "{pair}");
+    assert_eq!(obs_pair(&app, None, None).await.1["data"]["pair"], pair.as_str());
+}
+
 #[tokio::test]
 async fn an_obs_source_does_not_take_a_viewers_place() {
     let (_dir, state, app) = setup_test_env();

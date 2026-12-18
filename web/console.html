@@ -231,14 +231,6 @@ label.chk input { accent-color: var(--signal); }
 .progress div { height: 100%; width: 0; background: var(--signal); transition: width .4s; }
 input[type=file] { color: var(--dim); font-size: 12px; max-width: 100%; }
 input[type=file]::file-selector-button { background: var(--panel-2); color: var(--ink); border: 1px solid var(--line-hi); border-radius: 4px; padding: 6px 10px; margin-right: 10px; cursor: pointer; }
-#obsPanel { scroll-margin-top: 78px; padding: 12px; margin-top: 12px; background: #c6f43208; border: 1px solid #c6f43240; border-radius: 8px; }
-#obsPanel summary, #obsPanel a { cursor: pointer; color: var(--signal); }
-#obsPanel .hint { color: #bcc6bf; font-size: 13px; line-height: 1.65; margin: 9px 0; }
-#obsPanel .row { margin: 10px 0; }
-#obsPanel h3 { border-top: 1px solid var(--line); padding-top: 16px; margin: 16px 0 8px; font-size: 15px; }
-#obsPanel .toggles { display: flex; flex-wrap: wrap; gap: 10px 16px; }
-#obsPanel .toggles label { white-space: nowrap; font-size: 13px; }
-#obsPanel .toggles input { width: 16px; height: 16px; margin: 0; flex: none; }
 #liveLast { overflow-wrap: anywhere; }
 </style>
 </head>
@@ -287,28 +279,7 @@ input[type=file]::file-selector-button { background: var(--panel-2); color: var(
         </select>
       </div>
       <div class="sid">本机按主播记住画幅，重新连接后用于直播和录制。裁切可能截掉手势。</div>
-      <details id="obsPanel">
-        <summary>直播 · OBS 配对 · 弹幕互动</summary>
-        <p class="hint">OBS、本机试播、直播平台和谢礼表演都在 <a href="/stream.html" target="lt-stream">直播控制台</a> 设置。配好后在这里配对 OBS，这里的「说话」和动作就会作用到 OBS 里的主播。</p>
-        <div class="row">
-          <button id="pairObs" class="primary">配对 OBS</button>
-        </div>
-        <div id="obsState" role="status" class="hint"></div>
-        <h3>弹幕与礼物</h3>
-        <p class="hint">来源：<b id="liveSource"></b> · <a href="/stream.html#h-chat" target="lt-stream">在直播控制台更改</a></p>
-        <div class="toggles">
-          <label class="chk"><input id="liveReply" type="checkbox" checked> 自动回弹幕</label>
-          <label class="chk"><input id="liveThanks" type="checkbox" checked> 自动谢礼物</label>
-          <label class="chk"><input id="liveSearch" type="checkbox" autocomplete="off"> 弹幕联网搜索</label>
-        </div>
-        <div class="row">
-          <button id="liveStart" class="primary" disabled>开启互动</button>
-          <button id="liveTest" disabled>模拟送礼</button>
-        </div>
-        <p class="hint" id="liveState" role="status">先配对 OBS。模拟送礼也会在直播中出声，请在推流前测试。</p>
-        <p class="hint" id="liveLast"></p>
-        <p class="hint">解除配对不会停播，请在 OBS 和平台结束直播，再关闭浏览器源。</p>
-      </details>
+      <p class="hint" style="margin-top:12px">直播（OBS、本机试播、公网直播、直播平台、弹幕互动）都在 <a href="/stream.html" target="lt-stream">直播控制台</a>。这里用来调试主播和录口播视频。</p>
       <div class="hint bad" id="llmWarn" role="status" hidden style="margin-top:8px"></div>
       <div class="sid" id="moods"></div>
       <div class="sid" id="sid"></div>
@@ -661,68 +632,6 @@ async function saveQuality() {
   }
 }
 
-// OBS owns the WebRTC connection. This console only sends commands to that session.
-let obsWatch = null;
-const pairId = store.get('obsPair', null) ||
-  Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
-store.set('obsPair', pairId);
-// The stream page puts this id in OBS's browser source (same localStorage key), so pairing finds it.
-function refreshPairButton() {
-  $('pairObs').disabled = !obsWatch && (!$('avatar').value || !!pc || !!sessionid);
-}
-async function watchObs(watch) {
-  if (obsWatch !== watch) return;
-  try {
-    const r = await fetch('/api/admin/sessions', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
-    const data = await r.json();
-    if (obsWatch !== watch) return;
-    const ours = data.data.sessions.filter(s => s.obs_pair === pairId);
-    const matches = ours.filter(s => s.avatar_id === watch.avatar);
-    const next = matches.length === 1 ? matches[0].sessionid : null;
-    if (sessionid && next !== sessionid) disconnect();
-    if (next && !sessionid) {
-      sessionid = next;
-      finishConnect();
-      $('conn').textContent = 'OBS 已配对 · ' + watch.avatar;
-    }
-    $('obsState').textContent = next ? '已配对，在 OBS 中确认画面和声音。'
-      : matches.length > 1 ? '多个相同的浏览器源，请只保留一个。'
-      : ours.length ? `OBS 里是另一位主播（${status?.avatar_personas?.[ours[0].avatar_id]?.name || ours[0].avatar_id}）：在这里选同一位，或在「直播控制台」重新一键配置。`
-      : '等待 OBS 打开浏览器源…（还没配置 OBS？去「直播控制台」一键配置）';
-  } catch (err) {
-    if (obsWatch !== watch) return;
-    if (sessionid) disconnect();
-    $('obsState').textContent = '无法确认 OBS 状态，正在重试。';
-  }
-  if (obsWatch === watch) watch.timer = setTimeout(() => watchObs(watch), 1800);
-}
-$('pairObs').onclick = () => {
-  if (obsWatch) {
-    clearTimeout(obsWatch.timer);
-    if (sessionid) disconnect();
-    obsWatch = null;
-    $('obsState').textContent = '已解除配对，OBS 中的直播仍独立运行。';
-  } else {
-    if (sessionid || pc || !$('avatar').value) return;
-    obsWatch = { avatar: $('avatar').value };
-    watchObs(obsWatch);
-  }
-  for (const id of ['avatar', 'btnConnect', 'mute', 'outputAspect']) $(id).disabled = !!obsWatch;
-  $('outputFit').disabled = !!obsWatch || $('outputAspect').value === 'original';
-  $('standby').firstChild.textContent = obsWatch ? 'OBS' : 'STANDBY';
-  $('standby').querySelector('span').textContent = obsWatch ? '请在 OBS 中监看画面和声音' : '点「连接」开始';
-  $('pairObs').textContent = obsWatch ? '解除配对' : '配对 OBS';
-  $('btnConnect').textContent = obsWatch ? 'OBS 模式' : '连接';
-  refreshPairButton();
-  document.dispatchEvent(new Event('obschange'));
-};
-function openObsPanel() {
-  if (location.hash !== '#obsPanel') return;
-  $('obsPanel').open = true;
-  $('obsPanel').scrollIntoView();
-}
-addEventListener('hashchange', openObsPanel);
-openObsPanel();
 
 /* ── WebRTC ──────────────────────────────────────── */
 // connecting works without a model (照稿朗读), but the owner is told what will not
@@ -733,7 +642,7 @@ function warnLlm() {
 }
 async function connect() {
   warnLlm();
-  $('btnConnect').disabled = $('pairObs').disabled = true;
+  $('btnConnect').disabled = true;
   $('conn').innerHTML = '连接中…';
   try {
     pc = new RTCPeerConnection({ sdpSemantics: 'unified-plan' });
@@ -768,7 +677,6 @@ async function connect() {
     disconnect();
   } finally {
     $('btnConnect').disabled = false;
-    refreshPairButton();
   }
 }
 function finishConnect() {
@@ -776,7 +684,7 @@ function finishConnect() {
   openSSE();
   $('conn').innerHTML = `已连接 · <b>${$('avatar').value}</b>`;
   $('sid').textContent = 'session ' + sessionid;
-  if (!obsWatch) $('btnConnect').textContent = '断开';
+  $('btnConnect').textContent = '断开';
   $('btnSend').disabled = $('btnStop').disabled = false;
   $('idleChat').disabled = false;
   liveAvatar = $('avatar').value;
@@ -784,12 +692,11 @@ function finishConnect() {
   $('roleHint').textContent = '不扮演：用上面的人设';
   showActions();
   fillLinkForm();
-  document.dispatchEvent(new Event('obschange'));
 }
 function disconnect(reason) {
   if (reason) log('err', reason, 'rtc');
   sse?.close(); sse = null;
-  if (sessionid && !obsWatch) {  // free the host for a viewer now, not when the connection times out
+  if (sessionid) {  // free the host for a viewer now, not when the connection times out
     fetch('/api/live/end', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionid }), keepalive: true }).catch(() => {});
   }
   pc?.close(); pc = null; sessionid = null;
@@ -797,8 +704,7 @@ function disconnect(reason) {
   $('video').srcObject = null;
   $('standby').classList.remove('hide');
   $('conn').textContent = '未连接'; $('sid').textContent = '';
-  if (!obsWatch) $('btnConnect').textContent = '连接';
-  refreshPairButton();
+  $('btnConnect').textContent = '连接';
   $('btnSend').disabled = $('btnStop').disabled = true;
   for (const id of ['randomShow', 'idleChat']) { $(id).disabled = true; $(id).value = '0'; }  // they belong to the session
   activeRole = null; $('role').value = ''; $('role').disabled = true; $('roleHint').textContent = '先连接';
@@ -806,7 +712,6 @@ function disconnect(reason) {
   showActions();
   setSpeaking(false);
   $('clip').textContent = '';
-  document.dispatchEvent(new Event('obschange'));
 }
 
 const moodName = (m) => status?.mood_labels?.[m] || m;  // avatars/moods.json
@@ -1172,15 +1077,14 @@ function outputChoice() {
   return { aspect: $('outputAspect').value, fit: $('outputFit').value };
 }
 function loadOutput() {
-  refreshPairButton();
   const saved = store.get('output.' + $('avatar').value, {});
   $('outputAspect').value = saved.aspect || 'original';
   $('outputFit').value = saved.fit || 'contain';
-  $('outputFit').disabled = !!obsWatch || $('outputAspect').value === 'original';
+  $('outputFit').disabled = $('outputAspect').value === 'original';
 }
 $('outputAspect').onchange = $('outputFit').onchange = () => {
   store.set('output.' + $('avatar').value, outputChoice());
-  $('outputFit').disabled = !!obsWatch || $('outputAspect').value === 'original';
+  $('outputFit').disabled = $('outputAspect').value === 'original';
 };
 $('avatar').addEventListener('change', () => {
   loadOutput();
@@ -1194,7 +1098,5 @@ import { linkChanges } from './link_changes.mjs';
 window.linkChanges = linkChanges;
 checkLink();
 </script>
-<script src="/live-events.js"></script>
-<script src="/live-console.js"></script>
 </body>
 </html>

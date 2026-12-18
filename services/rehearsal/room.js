@@ -4,6 +4,17 @@ const video = $('video');
 let online = false, player, lastMessages, retry, pending = false;
 const editShow = owner && giftShowEditor($('roomShow'), 'gift-show');
 const expectedHost = new URLSearchParams(location.hash.slice(1)).get('avatar');
+for (const el of document.querySelectorAll('[data-icon]')) el.innerHTML = ICONS[el.dataset.icon] || '';
+// who this viewer is to the room (its check-in), and the name they go by, kept on this phone
+const remember = { get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+let viewerId = remember.get('room.viewer');
+if (!/^[a-f0-9]{16}$/.test(viewerId || '')) {
+  viewerId = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join('');
+  remember.set('room.viewer', viewerId);
+}
+$('nick').value = remember.get('room.nick') || '';
+$('nick').onchange = () => remember.set('room.nick', $('nick').value.trim());
 if (owner) {
   document.body.classList.add('owner');
   $('desk').hidden = false;
@@ -248,14 +259,38 @@ addEventListener('pagehide',stop);
 addEventListener('pageshow',e=>{ if (e.persisted && online) start(); });
 document.addEventListener('visibilitychange',()=>{ if (online && !document.hidden) start(); });
 
-const activity = document.querySelectorAll('form button, [data-gift]');
+const activity = () => document.querySelectorAll('form button, form input, [data-gift]');
+let profileLoaded = false, lastSeen = null, lastLikes = null, giftsShown = '', banner = new Map();
+const fmt = n => n >= 10000 ? (n / 10000).toFixed(n >= 100000 ? 0 : 1).replace(/\.0$/, '') + '万' : String(n);
+const first = name => [...(name || '观众')][0];
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
 function badge(id, ok, title) {
   $(id).classList.toggle('yes', ok);
   $(id).textContent = title;
 }
 function render(s) {
   $('host').textContent = s.host;
-  $('stage').classList.toggle('crop',s.cropLeft);
+  $('face').textContent = first(s.host);
+  $('likes').textContent = fmt(s.likes || 0) + ' 本场点赞';
+  $('viewers').querySelector('b').textContent = fmt(Math.max(1, s.viewers || 0));
+  $('roomTitle').hidden = !s.title;
+  $('roomTitle').textContent = s.title || '';
+  if (s.title) document.title = s.title + ' · ' + s.host;
+  $('pinned').hidden = !s.notice;
+  $('pinnedText').textContent = s.notice || '';
+  renderBoard(s.board || []);
+  renderGifts(s.gifts || {});
+  $('arrival').replaceChildren(...(s.arrivals || []).slice(-1).map(a => el('span', '', a.name + ' 来了')));
+  $('replying').hidden = !s.replying || !online;
+  $('replying').textContent = s.host + ' 正在回复…';
+  if (lastLikes !== null && s.likes > lastLikes + pendingLikes) hearts(Math.min(6, s.likes - lastLikes));
+  lastLikes = s.likes || 0;
+  $('stage').classList.toggle('crop',!!s.cropLeft);
   if (owner) {
     $('framing').hidden = !s.live || !s.format;
     if (s.format) {
@@ -279,7 +314,8 @@ function render(s) {
   }
   syncStatus();
   if (!online) waiting('等待 OBS 开播','收到画面后自动播放，无需刷新');
-  for (const el of activity) el.disabled = !online || !s.paired || !s.interaction;
+  for (const node of activity()) node.disabled = !online || !s.paired || !s.interaction;
+  $('like').disabled = !online;
   if (owner) {
     for (const name of ['server','key','viewer']) if ($(name).value !== s[name]) $(name).value = s[name];
     $('open').href = s.viewer;
@@ -291,6 +327,7 @@ function render(s) {
       : !s.live ? '主播就绪。请按第一步配置推流。'
       : !audio ? '未检测到音轨，请检查混音器与输出音轨。' : '手机显示「实时播放」时延迟最低。';
     if (!$('offset').dataset.edited) { $('offset').value = s.correction; showOffset(); }
+    if (!profileLoaded) { profileLoaded = true; $('roomTitleInput').value = s.title || ''; $('roomNoticeInput').value = s.notice || ''; }
     if (!pending) {
       $('interaction').checked = s.interaction;
       $('webSearch').checked = !!s.webSearch;
@@ -304,26 +341,151 @@ function render(s) {
   }
   if (JSON.stringify(s.messages) !== lastMessages) {
     lastMessages = JSON.stringify(s.messages);
-    $('messages').replaceChildren(...s.messages.map(m => {
-      const row = document.createElement('div'), author = document.createElement('strong');
-      author.textContent = m.name;
-      if (m.host) row.className = 'reply';
-      row.append(author, document.createTextNode(m.text));
-      return row;
-    }));
+    $('messages').replaceChildren(...s.messages.map(row));
     $('messages').scrollTop = $('messages').scrollHeight;
+    // what is new since the last look: flies across the picture, gift streaks get a banner
+    for (const m of s.messages) {
+      if (lastSeen !== null && m.id > lastSeen && m.kind === 'chat') fly(m.text, m.name === ($('nick').value.trim() || '观众') && sentRecently);
+      if (m.kind === 'gift' && (lastSeen === null ? false : m.id > lastSeen || banner.has(m.id))) showBanner(m, s.gifts || {});
+    }
+    lastSeen = s.messages.reduce((n, m) => Math.max(n, m.id || 0), lastSeen ?? 0);
   }
 }
+function row(m) {
+  const line = el('div', m.kind === 'host' || m.host ? 'host' : m.kind || 'chat');
+  if (m.kind === 'system') { line.textContent = m.text; return line; }
+  if (m.kind === 'host' || m.host) line.append(el('span', 'tag', '主播'));
+  line.append(el('strong', '', m.name), el('span', '', m.text));
+  if (owner && m.mutable) {
+    const mute = el('button', 'mute', '禁言');
+    mute.type = 'button';
+    mute.onclick = async () => {
+      mute.disabled = true;
+      try { await post('mute', { id: m.id }); $('notice').textContent = '已禁言 ' + m.name + '，本场不能再发言'; }
+      catch (err) { $('notice').textContent = err.message; mute.disabled = false; }
+    };
+    line.append(mute);
+  }
+  return line;
+}
+function renderBoard(board) {
+  const top = board.slice(0, 3);
+  $('boardFaces').replaceChildren(...top.map(b => el('em', '', first(b.name))));
+  $('boardOpen').hidden = !top.length;
+  $('boardList').replaceChildren(...board.map((b, i) => {
+    const item = el('li');
+    item.append(el('span', 'rank', String(i + 1)), el('span', 'who', b.name), el('span', 'n', b.gifts + ' 个礼物'));
+    return item;
+  }));
+  $('boardEmpty').hidden = board.length > 0;
+}
+function renderGifts(gifts) {
+  const key = JSON.stringify(gifts);
+  if (key === giftsShown) return;
+  giftsShown = key;
+  $('giftGrid').replaceChildren(...Object.entries(gifts).map(([name, mark]) => {
+    const tile = el('button');
+    tile.type = 'button';
+    tile.dataset.gift = name;
+    tile.append(el('span', 'mark', mark), el('span', '', name), el('small', '', '免费'));
+    tile.onclick = () => send(name);
+    return tile;
+  }));
+}
+// a gift streak: one banner per sender and gift, its count bumps as the streak goes on
+function showBanner(m, gifts) {
+  let b = banner.get(m.id);
+  if (!b) {
+    if (banner.size >= 2) { const [oldest] = banner.keys(); banner.get(oldest).node.remove(); clearTimeout(banner.get(oldest).timer); banner.delete(oldest); }
+    const node = el('div', 'banner');
+    const who = el('span');
+    who.append(el('b', '', m.name), document.createTextNode(' 送出 ' + m.gift));
+    node.append(el('span', 'face', first(m.name)), who, el('span', 'mark', gifts[m.gift] || '🎁'), el('span', 'x', '×' + m.count));
+    $('banners').append(node);
+    b = { node, count: m.count };
+    banner.set(m.id, b);
+  } else if (b.count !== m.count) {
+    const x = b.node.querySelector('.x');
+    x.textContent = '×' + m.count;
+    x.classList.remove('bump'); void x.offsetWidth; x.classList.add('bump');
+    b.count = m.count;
+  }
+  clearTimeout(b.timer);
+  b.timer = setTimeout(() => { b.node.remove(); banner.delete(m.id); }, 4000);
+}
+// ---- flying comments
+let danmakuOn = remember.get('room.danmaku') !== 'off', lane = 0, sentRecently = false;
+function showDanmakuToggle() {
+  $('danmaku').classList.toggle('off', !danmakuOn);
+  $('danmakuToggle').setAttribute('aria-pressed', String(danmakuOn));
+}
+$('danmakuToggle').onclick = () => { danmakuOn = !danmakuOn; remember.set('room.danmaku', danmakuOn ? 'on' : 'off'); showDanmakuToggle(); };
+showDanmakuToggle();
+function fly(text, mine) {
+  if (!danmakuOn || document.hidden || $('danmaku').childElementCount > 12) return;
+  const node = el('span', 'fly' + (mine ? ' mine' : ''), text);
+  node.style.top = (lane++ % 4) * 25 + '%';
+  node.style.animation = `fly ${7000 + Math.random() * 2000}ms linear forwards`;
+  node.onanimationend = () => node.remove();
+  $('danmaku').append(node);
+}
+// ---- likes: hearts show at once, taps are sent together
+let pendingLikes = 0, likeTimer = 0;
+function hearts(n) {
+  for (let i = 0; i < n; i++) setTimeout(() => {
+    if ($('hearts').childElementCount > 20) return;
+    const h = el('span', 'heart');
+    h.innerHTML = ICONS.heart;
+    h.style.setProperty('--dx', (Math.random() * 48 - 24).toFixed(0) + 'px');
+    h.style.color = ['#ff4d7d', '#ffd666', '#b9f772', '#9fd3ff'][Math.floor(Math.random() * 4)];
+    h.onanimationend = () => h.remove();
+    $('hearts').append(h);
+  }, i * 120);
+}
+function like() {
+  if (!online) return;
+  hearts(1);
+  pendingLikes++;
+  if (likeTimer) return;
+  likeTimer = setTimeout(async () => {
+    const count = Math.min(30, pendingLikes);
+    pendingLikes = 0; likeTimer = 0;
+    try { lastLikes = (await post('like', { count })).likes; } catch {}
+  }, 1000);
+}
+$('like').onclick = like;
+let lastTap = 0;
+$('stage').addEventListener('pointerup', (e) => {
+  if (e.target.closest('button, input, form, a, .sheet, header')) return;
+  const now = Date.now();
+  if (now - lastTap < 320) { like(); lastTap = 0; } else lastTap = now;
+});
+// ---- sheets
+function openSheet(id) {
+  for (const s of document.querySelectorAll('.sheet')) s.hidden = s.id !== id;
+  $(id).querySelector('[data-close]').focus();
+}
+for (const b of document.querySelectorAll('[data-close]')) b.onclick = () => { b.closest('.sheet').hidden = true; };
+addEventListener('keydown', (e) => { if (e.key === 'Escape') for (const s of document.querySelectorAll('.sheet')) s.hidden = true; });
+$('giftOpen').onclick = () => openSheet('giftSheet');
+$('boardOpen').onclick = () => openSheet('boardSheet');
+$('share').onclick = async () => {
+  const url = owner ? $('viewer').value : location.href.split('#')[0];
+  try {
+    if (navigator.share) await navigator.share({ title: document.title, url });
+    else { await navigator.clipboard.writeText(url); $('notice').textContent = '直播间链接已复制'; }
+  } catch (e) { if (e?.name !== 'AbortError') $('notice').textContent = '请手动复制地址栏里的链接'; }
+};
 async function poll() {
   try {
-    const res = await fetch('status',{signal:AbortSignal.timeout(5500)});
+    const res = await fetch(owner ? 'status' : 'status?' + new URLSearchParams({ v: viewerId, n: $('nick').value.trim() }),{signal:AbortSignal.timeout(5500)});
     render(await res.json());
   } catch {
     online = false;
     stop();
     waiting('连接中断','检查手机 Wi-Fi，正在重试');
     $('state').textContent = '重连中';
-    for (const el of activity) el.disabled = true;
+    for (const node of activity()) node.disabled = true;
   }
   setTimeout(poll,1200);
 }
@@ -331,6 +493,7 @@ async function post(path, data) {
   const r = await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
   const result = await r.json();
   if (!result.ok) throw Error(result.error || '请重试');
+  return result;
 }
 $('interaction').onchange = $('webSearch').onchange = async () => {
   pending = true;
@@ -365,14 +528,22 @@ $('apply').onclick = async () => {
   } catch { $('syncStatus').textContent = '校准未保存，请重试'; }
 };
 async function send(gift) {
+  remember.set('room.nick', $('nick').value.trim());
   try {
     await post('send',{name:$('nick').value,kind:gift?'gift':'chat',gift,text:$('comment').value});
-    if (!gift) $('comment').value = '';
-    $('notice').textContent = '已发送 · 等待主播回应';
+    if (!gift) { $('comment').value = ''; sentRecently = true; setTimeout(() => { sentRecently = false; }, 3000); }
+    $('notice').textContent = gift ? '' : '已发送 · 等待主播回应';
   } catch (err) { $('notice').textContent = err.message; }
 }
 document.querySelector('form').onsubmit = e => { e.preventDefault(); send(); };
-for (const button of document.querySelectorAll('[data-gift]')) button.onclick=()=>send(button.dataset.gift);
+if (owner) $('saveProfile').onclick = async () => {
+  $('saveProfile').disabled = true;
+  try {
+    await post('profile', { title: $('roomTitleInput').value, notice: $('roomNoticeInput').value });
+    $('profileMsg').textContent = '已保存，观众页马上生效';
+  } catch (err) { $('profileMsg').textContent = err.message; }
+  finally { $('saveProfile').disabled = false; }
+};
 poll();
 
 // Read the remote track, even while this tab is muted. Never request a microphone.

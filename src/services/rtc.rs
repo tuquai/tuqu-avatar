@@ -253,6 +253,13 @@ impl RtcManager {
         Ok((local_desc.sdp, "answer".to_string()))
     }
 
+    /// Whether this session's viewer has gone: its connection dropped (an OBS source deleted or
+    /// a page killed without saying goodbye) and is only waiting for ICE to give up (~25 s).
+    pub fn peer_gone(&self, sessionid: &str) -> bool {
+        let pc = self.pcs.lock().unwrap().get(sessionid).cloned();
+        pc.is_some_and(|pc| connection_gone(pc.connection_state()))
+    }
+
     pub async fn end_session(&self, sessionid: &str) {
         let pc = self.pcs.lock().unwrap().remove(sessionid);
         if let Some(pc) = pc {
@@ -266,6 +273,15 @@ impl RtcManager {
             let _ = pc.close().await;
         }
     }
+}
+
+/// Disconnected counts: it is reported after seconds without a packet, and nothing comes back
+/// from a closed browser source; a peer that only blinked reconnects with a new offer.
+pub fn connection_gone(state: RTCPeerConnectionState) -> bool {
+    matches!(
+        state,
+        RTCPeerConnectionState::Disconnected | RTCPeerConnectionState::Failed | RTCPeerConnectionState::Closed
+    )
 }
 
 fn start_media(
@@ -500,4 +516,27 @@ pub fn busy_offer_response() -> Value {
         "busy": true,
         "msg": "主播正在和别人聊天，同时只能连一路，请先断开另一个"
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dropped_connection_no_longer_holds_the_place() {
+        for s in [
+            RTCPeerConnectionState::Disconnected,
+            RTCPeerConnectionState::Failed,
+            RTCPeerConnectionState::Closed,
+        ] {
+            assert!(connection_gone(s), "{s:?}");
+        }
+        for s in [
+            RTCPeerConnectionState::New,
+            RTCPeerConnectionState::Connecting,
+            RTCPeerConnectionState::Connected,
+        ] {
+            assert!(!connection_gone(s), "{s:?}: still joining or watching");
+        }
+    }
 }

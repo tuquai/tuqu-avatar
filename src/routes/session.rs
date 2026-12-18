@@ -36,6 +36,55 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/is_speaking", post(is_speaking))
         .route("/offer", post(offer))
         .route("/api/console/obs/offer", post(obs_offer))
+        .route("/api/console/obs/pair", get(obs_pair))
+}
+
+fn hex32(s: &str) -> bool {
+    s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+#[derive(Deserialize)]
+struct PairQuery {
+    #[serde(default)]
+    candidate: String,
+}
+
+/// The one OBS pairing id of this machine, kept by the server: the stream page puts it in OBS's
+/// browser source and the preview page pairs with it, whatever address or browser each is opened
+/// in. The first time, it is the id of the OBS source connected now, else the page's own earlier
+/// id (`candidate`), so a source already in OBS stays paired.
+async fn obs_pair(State(state): State<Arc<AppState>>, headers: HeaderMap, Query(q): Query<PairQuery>) -> Response {
+    if !super::local_guard::local_direct(&headers) || !super::local_guard::not_cross_site(&headers) {
+        return (StatusCode::FORBIDDEN, "请从本机或局域网打开").into_response();
+    }
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _held = LOCK.lock().unwrap();
+    let file = state.paths.repo_root.join("data/obs_pair.json");
+    let saved = std::fs::read_to_string(&file)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|v| v["pair"].as_str().map(str::to_lowercase))
+        .filter(|p| hex32(p));
+    let pair = match saved {
+        Some(pair) => pair,
+        None => {
+            let connected = state.sessions.list_summaries().into_iter().find_map(|s| s.obs_pair);
+            let candidate = q.candidate.to_lowercase();
+            let pair = match connected {
+                Some(pair) if hex32(&pair) => pair,
+                _ if hex32(&candidate) => candidate,
+                _ => uuid::Uuid::new_v4().simple().to_string(),
+            };
+            if let Some(dir) = file.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            if let Err(e) = std::fs::write(&file, json!({ "pair": pair }).to_string()) {
+                return json_error(format!("保存 OBS 配对失败：{e}"));
+            }
+            pair
+        }
+    };
+    json_ok(json!({ "pair": pair }))
 }
 
 #[derive(Deserialize)]
@@ -348,6 +397,22 @@ fn obs_may_replace(pair: &str, rev: u64, holder: &SessionSummary) -> bool {
     rev > holder.obs_rev || (rev == holder.obs_rev && pair == held)
 }
 
+/// Ends the sessions whose connection has dropped; whether there were any.
+async fn end_gone_sessions(state: &AppState) -> bool {
+    let gone: Vec<String> = state
+        .sessions
+        .list_summaries()
+        .into_iter()
+        .map(|s| s.sessionid)
+        .filter(|sid| state.rtc.peer_gone(sid))
+        .collect();
+    for sid in &gone {
+        tracing::warn!(sessionid = %sid, "its viewer has gone (connection dropped): ending the session that held the place");
+        crate::routes::live::close_session(state, sid).await;
+    }
+    !gone.is_empty()
+}
+
 fn superseded_offer_response() -> Value {
     json!({
         "code": -1,
@@ -392,10 +457,15 @@ async fn answer_offer(state: Arc<AppState>, params: Value, obs_pair: Option<Stri
     // operator out. Viewer pages wait their turn.
     let take_over = params.get("take_over").and_then(|v| v.as_bool()).unwrap_or(false);
     let created = match state.sessions.create_session(opt.clone()) {
+        // the place is held by a viewer that is gone (an OBS source deleted, a tab killed): free it
+        Err(_) if end_gone_sessions(&state).await => state.sessions.create_session(opt.clone()),
+        created => created,
+    };
+    let created = match created {
         Err(_) if take_over => {
             let sessions = state.sessions.list_summaries();
             if sessions.iter().any(|s| s.obs_pair.is_some()) {
-                return json_error("OBS 正在使用主播，请在预览页的 OBS 面板配对，或先关闭 OBS 浏览器源");
+                return json_error("OBS 正在用这位主播直播：直播中的互动请在直播控制台操作；要在这里调试，先在 OBS 里关掉主播浏览器源");
             }
             for summary in sessions {
                 tracing::warn!(sessionid = %summary.sessionid, "console connected: ending the session that held the place");

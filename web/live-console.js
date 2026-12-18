@@ -1,36 +1,34 @@
-// Answers live comments and thanks gifts with the console's voice, persona and OBS pairing.
-// Reads them from the source chosen on the stream page (LiveEvents.readSource). Runs on the
-// operator's machine; open one console only, or the avatar answers twice.
-(() => {
+// Answers live comments and thanks gifts through the avatar in OBS. The stream page mounts it:
+// LiveConsole.mount({ target }) where target() is the OBS session to answer through,
+// { sessionid, pair, persona, tts, name }, or null while OBS has none. Reads comments from the
+// source chosen on the stream page (LiveEvents.readSource). Keep one stream page open, or the
+// avatar answers twice.
+const LiveConsole = { mount(ctx) {
+  const $ = (id) => document.getElementById(id);
   const inbox = new LiveEvents.Inbox();
   const enabled = kind => $(kind === 'chat' ? 'liveReply' : 'liveThanks').checked;
   const report = message => { $('liveState').textContent = message; };
   let active = false, connection = null, reconnect, timer, inFlight, nextAt = 0;
   let source = LiveEvents.readSource(localStorage);
-
-  function showSource() {
-    $('liveSource').textContent = LiveEvents.describe(source);
-  }
+  let target = null;
 
   function render() {
-    const paired = !!(obsWatch && sessionid);
-    $('liveStart').disabled = (!paired || !source) && !active;
+    target = ctx.target();
+    $('liveStart').disabled = (!target || !source) && !active;
     $('liveStart').textContent = active ? '关闭互动' : '开启互动';
-    $('liveTest').disabled = !paired || active || !!inFlight;
-    if (!paired) {
+    $('liveTest').disabled = !target || active || !!inFlight;
+    if (!target) {
       inbox.items.length = 0;
       inFlight?.abort();
-      if (!obsWatch && active) stop();
-      report(active ? '等待 OBS 重新配对' : '请先配对 OBS');
+      report(active ? '等待 OBS 里的主播重新连上…' : '还没找到 OBS 里的主播：先在上面一键配置 OBS，等 OBS 里出现主播画面。');
       return;
     }
-    if (!source && !active) report('弹幕来源还没设置完整：请在直播控制台「弹幕与礼物」里填好。');
-    else if (!active) report('已配对。模拟送礼会让主播真实出声，请在推流前测试。');
+    if (!source && !active) report('弹幕来源还没设置完整：在上面「01 / 弹幕来源」里填好。');
+    else if (!active) report(`OBS 里是 ${target.name}。模拟送礼会让主播真实出声，请在推流前测试。`);
   }
-  document.addEventListener('obschange', render);
 
   async function respond(event, test = false) {
-    const sid = sessionid, controller = new AbortController();
+    const to = target, controller = new AbortController();
     inFlight = controller;
     $('liveTest').disabled = true;
     const gift = event.kind === 'gift';
@@ -40,10 +38,10 @@
       const res = await fetch('/api/console/live-event', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,
-        body: JSON.stringify({ sessionid: sid, pair: pairId, event, perform: gift, web_search: !gift && $('liveSearch').checked, persona: $('persona').value, tts: voiceCfg() }),
+        body: JSON.stringify({ sessionid: to.sessionid, pair: to.pair, event, perform: gift, web_search: !gift && $('liveSearch').checked, persona: to.persona, tts: to.tts }),
       });
       const r = await res.json();
-      if (controller.signal.aborted || sid !== sessionid) return;
+      if (controller.signal.aborted || to.sessionid !== target?.sessionid) return;
       if (r.code !== 0) throw new Error(r.msg || '回复失败');
       if (r.data.result === 'busy') {
         if (!test) inbox.items.unshift(event);
@@ -60,12 +58,12 @@
     } finally {
       inFlight = null;
       nextAt = Date.now() + 1600;
-      $('liveTest').disabled = active || !obsWatch || !sessionid;
+      $('liveTest').disabled = active || !target;
     }
   }
 
   function receive(event) {
-    if (event && active && obsWatch && sessionid && enabled(event.kind)) inbox.add(event);
+    if (event && active && target && enabled(event.kind)) inbox.add(event);
   }
 
   // Each source connects, says how it is doing, and calls back when it drops (to retry in 5 s).
@@ -154,35 +152,32 @@
     report(message);
   }
 
-  // The stream page changes the source in another tab.
-  addEventListener('storage', (e) => {
-    if (e.key !== LiveEvents.SOURCE_KEY) return;
-    const next = LiveEvents.readSource(localStorage);
-    if (JSON.stringify(next) === JSON.stringify(source)) return;
-    source = next;
-    showSource();
-    if (active) stop('弹幕来源改了，请重新开启互动');
-    else render();
-  });
-
   $('liveStart').onclick = () => {
     if (active) return stop();
-    if (!sessionid || !obsWatch || !source) return;
+    if (!target || !source) return;
     active = true;
     render();
     connect();
     timer = setInterval(() => {
-      if (!sessionid || !obsWatch || inFlight || Date.now() < nextAt) return;
+      if (!target || inFlight || Date.now() < nextAt) return;
       const event = inbox.take();
       if (event && enabled(event.kind)) respond(event);
     }, 500);
   };
   $('liveTest').onclick = () => {
-    if (!active && obsWatch && sessionid && !inFlight) {
-      respond({ kind: 'gift', name: '小海星', gift: '玫瑰', count: 3 }, true);
-    }
+    if (!active && target && !inFlight) respond({ kind: 'gift', name: '小海星', gift: '玫瑰', count: 3 }, true);
   };
   addEventListener('pagehide', () => stop());
-  showSource();
   render();
-})();
+  return {
+    // the OBS session appeared, went or changed
+    targetChanged: render,
+    sourceChanged() {
+      const next = LiveEvents.readSource(localStorage);
+      if (JSON.stringify(next) === JSON.stringify(source)) return;
+      source = next;
+      if (active) stop('弹幕来源改了，请重新开启互动');
+      else render();
+    },
+  };
+} };

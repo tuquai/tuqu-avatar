@@ -1,15 +1,20 @@
+// Live interaction on the stream page (05 弹幕与礼物): it finds the avatar in OBS by the server's
+// pairing id, with no pairing step, and answers each comment source through it with that avatar's
+// persona and voice. The preview page no longer pairs. Then the clean OBS source. Each check prints PASS.
+// Usage: node tests/web/obs.browser.cjs
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
 
 const web = path.resolve(__dirname, '../../web');
 const base = 'http://localhost:19063';
+const PAIR = 'abf30898bcf5ceca149c92d7cf5998d7';
 
 const status = {
   avatars: ['su', 'lu'], default_avatar: 'su',
   avatar_moods: {}, avatar_actions: { su: ['wave'] }, action_labels: { wave: '挥手' }, custom_actions: {},
-  avatar_effects: { su: [{ key: 'fx_abcdef', name: '呆萌抬头' }] },
-  avatar_personas: {}, mood_labels: {}, default_engine: 'voxcpm2',
+  avatar_effects: {}, mood_labels: {}, default_engine: 'voxcpm2',
+  avatar_personas: { su: { name: '苏苏', system_prompt: '你是苏苏', voice_id: 'v-su' }, lu: { name: '露娜', system_prompt: '你是露娜', voice_id: 'v-lu' } },
   engines: { voxcpm2: { label: 'VoxCPM', ok: true, voices: [] } },
   llm: { system_prompt: '' }, llm_routes: {}, ai_roles: [],
 };
@@ -20,19 +25,30 @@ const status = {
     const page = await browser.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
+    let sessions = [];
+    const calls = [];
     await page.route(base + '/**', async (route) => {
-      const p = new URL(route.request().url()).pathname;
-      if (p === '/console.html' || p.endsWith('.js') || p.endsWith('.css')) return route.fulfill({ path: path.join(web, path.basename(p)) });
+      const url = new URL(route.request().url());
+      const p = url.pathname;
+      if (/^\/[a-z0-9-]+\.(html|m?js|css)$/.test(p)) return route.fulfill({ path: path.join(web, p.slice(1)) });
       if (p === '/api/console/status') return route.fulfill({ json: { code: 0, data: status } });
-      const data = { '/api/console/roles': { roles: [] }, '/api/console/live_hosts': { hosts: [], https_port: 0 },
-        '/api/console/phrases': { lines: [], max: 20, fillers: [] } }[p] || {};
-      return route.fulfill({ json: { code: 0, data } });
+      if (p === '/api/console/obs/pair') return route.fulfill({ json: { code: 0, data: { pair: PAIR } } });
+      if (p === '/api/admin/sessions') return route.fulfill({ json: { code: 0, data: { sessions } } });
+      if (p === '/api/console/gift-show') return route.fulfill({ json: { code: 0, data: { choices: [], show: null } } });
+      if (p === '/api/console/live-event') {
+        calls.push(route.request().postDataJSON());
+        const { event } = route.request().postDataJSON();
+        const first = event.kind === 'chat' && event.text.endsWith('？') ? '小雨这个问题我查一下。' : null;
+        return route.fulfill({ json: { code: 0, data: { result: 'spoken', text: '示例回复', first } } });
+      }
+      if (['/api/console/roles', '/api/console/live_hosts', '/api/console/phrases', '/api/settings', '/api/llm/asks'].includes(p)) {
+        const data = { '/api/console/roles': { roles: [] }, '/api/console/live_hosts': { hosts: [], https_port: 0 },
+          '/api/console/phrases': { lines: [], max: 20, fillers: [] } }[p] || {};
+        return route.fulfill({ json: { code: 0, data } });
+      }
+      return route.fulfill({ status: 404 });
     });
-    page.setDefaultTimeout(5000);
-    const requests = [];
-    let sessions = [{ avatar_id: 'su', sessionid: 'viewer' }];
-    page.on('request', (r) => { if (r.method() === 'POST') requests.push(r); });
-    await page.route('**/api/admin/sessions', (r) => r.fulfill({ json: { code: 0, data: { sessions } } }));
+    page.setDefaultTimeout(8000);
     await page.addInitScript(() => {
       window.sources = [];
       window.EventSource = class {
@@ -42,68 +58,47 @@ const status = {
     });
     let ws;
     await page.routeWebSocket('ws://localhost:21213/', (peer) => { ws = peer; });
+    await page.routeWebSocket(/:4455/, (peer) => peer.close());
+
+    // The preview page has no pairing left, only a pointer to the stream page.
     await page.goto(base + '/console.html');
-    await page.click('#obsPanel summary');
-    assert.equal(await page.locator('#obsPanel #rehearse, #obsPanel #obsLink, #obsPanel #tikShow, #obsPanel #tikStart').count(), 0,
-      'setup lives on the stream page');
-    assert.equal(await page.getAttribute('#obsPanel a[href="/stream.html"]', 'target'), 'lt-stream');
-    for (const width of [390,1280]) {
-      await page.setViewportSize({width,height:900});
-      assert.ok(await page.locator('.toggles input').evaluateAll(boxes =>
-        boxes.length === 3 && boxes.every(box => box.offsetWidth === 16 && box.parentNode.scrollWidth <= box.parentNode.clientWidth + 1)));
-    }
-    assert.equal(await page.textContent('#liveSource'), 'TikTok · TikFinity', 'TikFinity until the stream page picks another');
-    console.log('PASS the live panel keeps only pairing and interaction switches, aligned at phone and desktop widths');
-    requests.length = 0;
-    await page.click('#pairObs');
-    const pair = await page.evaluate(() => JSON.parse(localStorage.getItem('desk.obsPair')));
-    assert.match(pair, /^[a-f0-9]{32}$/);
-    // the stream page writes this same source into OBS
-    const url = new URL(base + '/obs.html?' + new URLSearchParams({ avatar: 'su', aspect: '9:16', fit: 'cover', clean: '1', pair }));
-    await page.waitForFunction(() => document.querySelector('#obsState').textContent.includes('等待'));
-    assert.ok(await page.isDisabled('#btnSend'));
-    sessions.push({ avatar_id: 'lu', sessionid: 'other', obs_pair: pair });
-    await page.waitForFunction(() => document.querySelector('#obsState').textContent.includes('另一位主播'));
-    sessions.pop();
-    sessions.push({ avatar_id: 'su', sessionid: 'first', obs_pair: pair });
-    await page.waitForFunction(() => !document.querySelector('#btnSend').disabled);
-    await page.click('#effects button');
-    assert.equal(requests.at(-1).postDataJSON().sessionid, 'first');
+    assert.equal(await page.locator('#pairObs, #obsPanel, #liveStart').count(), 0);
+    assert.equal(await page.getAttribute('a[href="/stream.html"][target="lt-stream"]', 'href'), '/stream.html');
+    console.log('PASS the preview page no longer pairs OBS and points to the stream page');
+
+    await page.goto(base + '/stream.html', { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => /还没找到 OBS 里的主播/.test(document.getElementById('liveState').textContent));
+    assert.ok(await page.isDisabled('#liveStart'), 'nothing to answer through yet');
+    assert.ok(await page.isDisabled('#liveTest'));
+    sessions = [{ avatar_id: 'lu', sessionid: 'viewer' }, { avatar_id: 'lu', sessionid: 'first', obs_pair: PAIR }];
+    await page.waitForFunction(() => /OBS 里是 露娜/.test(document.getElementById('liveState').textContent));
+    assert.ok(!(await page.isDisabled('#liveStart')));
+    console.log('PASS it finds the avatar in OBS by the pairing id, with no pairing step');
+
     sessions[1].sessionid = 'second';
-    await page.waitForFunction(() => document.querySelector('#sid').textContent.includes('second'));
-    const calls = [];
-    await page.route('**/api/console/live-event', async (r) => {
-      calls.push(r.request().postDataJSON());
-      const { event } = r.request().postDataJSON();
-      const first = event.kind === 'chat' && event.text.endsWith('？') ? '小雨这个问题我查一下。' : null;
-      await r.fulfill({ json: { code:0, data:{result:'spoken',text:'示例回复',first} } });
-    });
+    await page.waitForTimeout(2500);
     await page.click('#liveStart');
     assert.equal(await page.isChecked('#liveSearch'), false);
     await page.check('#liveSearch');
     await page.waitForFunction(() => document.querySelector('#liveState').textContent.includes('已连接'));
     const performed = page.waitForResponse('**/api/console/live-event');
-    ws.send(JSON.stringify({event:'chat',data:{nickname:'小雨',comment:'你爱听海吗？',msgId:'c'}}));
-    const gift = {giftType:1,giftName:'星星',nickname:'小雨',msgId:'g',repeatCount:3};
-    for (const repeatEnd of [false,true,true]) ws.send(JSON.stringify({event:'gift',data:{...gift, repeatEnd}}));
+    ws.send(JSON.stringify({ event: 'chat', data: { nickname: '小雨', comment: '你爱听海吗？', msgId: 'c' } }));
+    const gift = { giftType: 1, giftName: '星星', nickname: '小雨', msgId: 'g', repeatCount: 3 };
+    for (const repeatEnd of [false, true, true]) ws.send(JSON.stringify({ event: 'gift', data: { ...gift, repeatEnd } }));
     await performed;
     assert.equal(calls[0].event.kind, 'gift');
     assert.equal(calls[0].event.count, 3);
-    assert.equal(calls[0].sessionid, 'second');
-    assert.equal(calls[0].pair, pair);
+    assert.equal(calls[0].sessionid, 'second', 'follows the source reconnecting');
+    assert.equal(calls[0].pair, PAIR);
     assert.equal(calls[0].perform, true);
-    await page.waitForFunction(() => document.querySelector('#liveLast').textContent.includes('你爱听海吗？ → 小雨这个问题我查一下。 示例回复'), null, {timeout:10000});
-    assert.deepEqual(calls.map(c => c.web_search), [false, true]);
-    assert.deepEqual(calls.map(c => c.event.kind), ['gift','chat']);
+    assert.equal(calls[0].persona, '你是露娜', "the OBS avatar's persona, not the avatar picked above");
+    assert.deepEqual(calls[0].tts, { voice_id: 'v-lu' });
+    await page.waitForFunction(() => document.querySelector('#liveLast').textContent.includes('你爱听海吗？ → 小雨这个问题我查一下。 示例回复'), null, { timeout: 10000 });
+    assert.deepEqual(calls.map((c) => c.web_search), [false, true]);
     await page.click('#liveStart');
     assert.equal(await page.textContent('#liveState'), '互动已关闭');
-    console.log('PASS TikFinity socket, one gift with a server-side show per streak, then chat');
+    console.log('PASS TikFinity: one gift per streak with a show, then chat, through the OBS avatar');
 
-    // The stream page picks the source; the console follows it from localStorage.
-    const pick = (source) => page.evaluate((value) => {
-      localStorage.setItem('live.source', JSON.stringify(value));
-      dispatchEvent(new StorageEvent('storage', { key: 'live.source' }));
-    }, source);
     const until = async (ok) => {
       for (let i = 0; !ok() && i < 100; i++) await page.waitForTimeout(100);
       assert.ok(ok());
@@ -113,14 +108,15 @@ const status = {
       assert.equal(calls.length, count);
       return calls.at(-1).event;
     };
+    const pick = (kind) => page.click(`input[name="src"][value="${kind}"] >> xpath=..`);
     let irc;
     const sent = [];
     await page.routeWebSocket('wss://irc-ws.chat.twitch.tv/', (peer) => {
       irc = peer;
       peer.onMessage((line) => sent.push(String(line)));
     });
-    await pick({ kind: 'twitch', channel: 'https://www.twitch.tv/Some_Chan' });
-    assert.equal(await page.textContent('#liveSource'), 'Twitch 聊天 · #some_chan');
+    await pick('twitch');
+    await page.fill('#twitchChannel', 'https://www.twitch.tv/Some_Chan');
     await page.click('#liveStart');
     await until(() => sent.includes('JOIN #some_chan'));
     assert.ok(sent.some((l) => /^NICK justinfan\d+$/.test(l)), 'anonymous read-only login');
@@ -133,10 +129,9 @@ const status = {
     assert.deepEqual([event.platform, event.name, event.text], ['twitch', 'Ann', 'how are you?'], 'bot command skipped');
 
     // Changing the source while on stops interaction rather than reading two places.
-    await pick({ kind: 'local' });
+    await pick('local');
     await page.waitForFunction(() => document.querySelector('#liveState').textContent.includes('弹幕来源改了'));
     assert.equal(await page.textContent('#liveStart'), '开启互动');
-    assert.equal(await page.textContent('#liveSource'), '本机接口');
     await page.click('#liveStart');
     await page.waitForFunction(() => document.querySelector('#liveState').textContent.includes('/api/live/events'));
     await page.evaluate(() => sources.find((s) => s.url === '/api/console/live-events' && !s.closed)
@@ -148,29 +143,29 @@ const status = {
 
     let ssn;
     await page.routeWebSocket('wss://io.socialstream.ninja/join/AbC123x/4', (peer) => { ssn = peer; });
-    await pick({ kind: 'ssn', session: 'AbC123x' });
+    await pick('ssn');
+    await page.fill('#ssnSession', 'AbC123x');
     await page.click('#liveStart');
     await page.waitForFunction(() => document.querySelector('#liveState').textContent.includes('已连接 Social Stream Ninja'));
     ssn.send(JSON.stringify({ chatname: 'Mia', chatmessage: 'hello <b>there</b>', type: 'youtube', id: 77, userid: 'm' }));
     event = await nextCall(5);
     assert.deepEqual([event.platform, event.text], ['youtube', 'hello there']);
     await page.click('#liveStart');
-    await pick({ kind: 'ssn' });
-    assert.equal(await page.textContent('#liveSource'), '还没设置完整');
-    assert.ok(await page.isDisabled('#liveStart'), 'no session ID, nothing to start');
-    await pick({ kind: 'tikfinity' });
+    await page.fill('#ssnSession', '');
+    await page.waitForFunction(() => document.getElementById('liveStart').disabled, null, { timeout: 3000 });
     console.log('PASS Twitch chat (anonymous), the local endpoint and Social Stream Ninja feed the same answers');
-    await page.click('#pairObs');
-    assert.ok(await page.isDisabled('#btnSend'));
-    assert.deepEqual(requests.map((r) => new URL(r.url()).pathname), ['/api/console/effect', ...Array(5).fill('/api/console/live-event')]);
-    console.log('PASS OBS-only pairing, control, reconnection, detach without ending the stream');
 
-    await page.route('**/obs.html*', (r) => r.fulfill({ path: path.join(web, 'obs.html') }));
+    sessions = [];
+    await page.waitForFunction(() => /还没找到 OBS 里的主播/.test(document.getElementById('liveState').textContent));
+    assert.ok(await page.isDisabled('#liveTest'));
+    console.log('PASS without the avatar in OBS it waits and says why');
+
     await page.route('**/api/console/obs/offer', (r) => r.fulfill({ status: 503, json: { msg: 'PRIVATE' } }));
     const offer = page.waitForRequest('**/api/console/obs/offer');
+    const url = new URL(base + '/obs.html?' + new URLSearchParams({ avatar: 'su', aspect: '9:16', fit: 'cover', clean: '1', pair: PAIR }));
     await page.goto(url.href, { waitUntil: 'domcontentloaded' });
     const body = (await offer).postDataJSON();
-    assert.equal(body.obs_pair, pair);
+    assert.equal(body.obs_pair, PAIR);
     assert.equal(body.aspect, '9:16');
     assert.equal(body.fit, 'cover');
     await page.waitForFunction(() => document.querySelector('#sid').textContent.includes('重连'));
