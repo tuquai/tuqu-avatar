@@ -2,7 +2,7 @@
 
 在本机运行数字人主播，输入一段文字就能看见主播开口朗读。你也可以录制口播视频、接入大模型回答问题，或把主播作为 OBS 浏览器源用于直播。在 [tuqu.ai](https://tuqu.ai/avatar/studio) 生成的主播还能在聊天时自拍、画画、帮观众修图，或者和观众合影。
 
-[产品介绍](https://tuqu.ai/avatar) · [主播生成器](https://tuqu.ai/avatar/studio) · [注册 tuqu.ai](https://tuqu.ai/login?mode=register) · [素材包规范](docs/avatar-package.md) · [OBS 开播指南](docs/live.md)
+[产品介绍](https://tuqu.ai/avatar) · [主播生成器](https://tuqu.ai/avatar/studio) · [注册 tuqu.ai](https://tuqu.ai/login?mode=register) · [素材包规范](docs/avatar-package.md) · [OBS 开播指南](docs/live.md) · [微信交流群](#微信交流群)
 
 **真机演示**（iPhone 浏览器打开局域网里的主播页）：
 
@@ -179,6 +179,12 @@ node --test tests/web/live-events.test.cjs
 # 需安装 Playwright 和配套浏览器，试播回归还需将 REHEARSAL_SETUP 指向独立合成测试流的设置页
 scripts/web-tests.sh
 ```
+
+## 微信交流群
+
+使用中遇到问题、想交流开播经验，可以用微信扫码加入讨论群。
+
+<img src="https://github.com/user-attachments/assets/59c2232e-bf8b-4120-9db2-e7ef648b2c7f" alt="图趣千颜微信讨论群二维码" width="240">
 
 ## 许可证
 

@@ -15,6 +15,8 @@ use crate::data::moods::{ACTION_KIND, MoodSpec};
 pub struct ActionTags {
     /// `(action id, label)` for each action the avatar has, in its order
     actions: Vec<(String, String)>,
+    /// what each action label means, from the catalog's `describe` (比心 → 对观众比心、表达喜爱)
+    meanings: IndexMap<String, String>,
     tag: Option<Regex>,
 }
 
@@ -28,12 +30,26 @@ impl ActionTags {
                 Some((id.clone(), spec.label.clone()))
             })
             .collect();
-        Self::from_labels(actions)
+        let meanings = actions
+            .iter()
+            .filter_map(|(id, label)| {
+                // a describe reads "比心：对观众比心、表达喜爱"; one that only repeats the label says nothing
+                let describe = moods.get(id)?.describe.trim();
+                let meaning = describe.strip_prefix(label.as_str()).map_or(describe, |rest| rest.trim_start_matches(['：', ':']).trim());
+                (!meaning.is_empty() && meaning != label).then(|| (label.clone(), meaning.to_string()))
+            })
+            .collect();
+        Self { meanings, ..Self::from_labels(actions) }
     }
 
     pub fn with_effects(mut self, effects: Vec<(String, String)>) -> Self {
         self.actions.extend(effects.into_iter().map(|(id, label)| (id, format!("动效:{label}"))));
-        Self::from_labels(self.actions)
+        Self { meanings: std::mem::take(&mut self.meanings), ..Self::from_labels(self.actions) }
+    }
+
+    /// What action `label` means, when the catalog says.
+    pub fn meaning(&self, label: &str) -> Option<&str> {
+        self.meanings.get(label).map(String::as_str)
     }
 
     fn from_labels(actions: Vec<(String, String)>) -> Self {
@@ -50,7 +66,7 @@ impl ActionTags {
             Regex::new(&format!(r"[\[【]\s*(?:动作\s*[:：]\s*)?({})\s*[\]】]", alternatives.join("|")))
                 .expect("escaped action names form a valid regex")
         });
-        Self { actions, tag }
+        Self { actions, meanings: IndexMap::new(), tag }
     }
 
     pub fn is_empty(&self) -> bool {

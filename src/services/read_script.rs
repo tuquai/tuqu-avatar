@@ -129,13 +129,25 @@ pub fn director_prompt(moods: &MoodTags, actions: &ActionTags) -> String {
     }
     let (effects, labels): (Vec<_>, Vec<_>) = actions.labels().into_iter()
         .partition(|name| name.starts_with("动效:"));
+    if !labels.is_empty() {
+        // each with what it means, so the model can match it to a sentence
+        let tags: Vec<String> = labels.iter().map(|label| match actions.meaning(label) {
+            Some(meaning) => format!("[{label}]＝{meaning}"),
+            None => format!("[{label}]"),
+        }).collect();
+        lines.push(format!(
+            "动作标签（等号后是动作的意思，只写方括号部分）：{}。放在情绪标签后、句子前，只对这一句生效。\
+             按句意配动作：问候、告别、感谢、夸赞、推荐、肯定、好消息、请观众点赞关注这类句子，配上意思对得上的动作；\
+             大约每两三句用一个，相邻的两个动作不要相同；意思对不上的句子不加。",
+            tags.join("；")
+        ));
+    }
     if !effects.is_empty() {
         let tags: String = effects.iter().map(|name| format!("[{name}]")).collect();
-        lines.push(format!("动效标签：{tags}。动效在下一句话之前静音完整播放。仅在合适的转场插入，放在句首，不与动作叠加。"));
-    }
-    if !labels.is_empty() {
-        let tags: String = labels.iter().map(|label| format!("[{label}]")).collect();
-        lines.push(format!("动作标签：{tags}。放在情绪标签后、句子前，只对这一句生效；整篇少用，三四句最多一个，没有合适的就不用。"));
+        lines.push(format!(
+            "动效标签：{tags}。动效是几秒钟的特效画面，播放时主播不说话，放完才说这一句。\
+             整篇最多用一个：和稿子的内容或气氛对得上时，放在开场、收尾或最热闹的那一句前；对不上就不用。不和动作放在同一句。"
+        ));
     }
     lines.push(format!(
         "停顿标签：[停顿0.5] 这样写，秒数 0.3 到 {MAX_PAUSE}。用在换气、强调、转折、留悬念的地方，可以放在句中逗号后；\
@@ -181,7 +193,7 @@ pub async fn direct(
         job: Job::ReadScript,
         messages: &messages,
         images: &[],
-        thinking: Some("off"),
+        thinking: None, // the settings page's choice for 照稿朗读编排
         max_tokens: None,
         timeout_secs: DIRECT_TIMEOUT,
     };
@@ -333,8 +345,22 @@ mod tests {
     fn the_director_is_told_the_avatars_moods_and_actions_only() {
         let prompt = director_prompt(&moods(), &tags());
         assert!(prompt.contains("[平静][开心]"), "{prompt}");
-        assert!(prompt.contains("[比心][挥手]") && !prompt.contains("[点头]"), "{prompt}");
+        assert!(prompt.contains("[比心]") && prompt.contains("[挥手]") && !prompt.contains("[点头]"), "{prompt}");
         assert!(prompt.contains("[停顿0.5]"), "{prompt}");
+    }
+
+    #[test]
+    fn the_director_is_told_what_each_action_means() {
+        let mut catalog = IndexMap::new();
+        let spec = |label: &str, describe: &str| -> MoodSpec {
+            serde_json::from_value(json!({ "label": label, "kind": ACTION_KIND, "describe": describe })).unwrap()
+        };
+        catalog.insert("heart".to_string(), spec("比心", "比心：对观众比心、表达喜爱"));
+        catalog.insert("nod".to_string(), spec("点头", "点头"));
+        let tags = ActionTags::new(&["heart".to_string(), "nod".to_string()], &catalog);
+        let prompt = director_prompt(&moods(), &tags);
+        assert!(prompt.contains("[比心]＝对观众比心、表达喜爱"), "{prompt}");
+        assert!(prompt.contains("[点头]。") || prompt.contains("[点头]；"), "a describe that only repeats the label adds nothing: {prompt}");
     }
 
     #[test]

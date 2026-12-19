@@ -676,7 +676,7 @@ async fn the_read_director_is_told_the_avatars_actions_and_its_unplayable_tags_a
     let (played, _) = read_script_with_heart_action(&state, "谢谢大家的支持！", true).await;
     let body = upstream.chat_bodies().pop().expect("the read model was asked");
     let prompt = system_prompt(&body);
-    assert!(prompt.contains("动作标签：[比心]") && prompt.contains("[停顿0.5]"), "{prompt}");
+    assert!(prompt.contains("动作标签") && prompt.contains("[比心]") && prompt.contains("[停顿0.5]"), "{prompt}");
     assert_eq!(played.as_deref(), Some("heart"));
     let timeline = upstream.timeline.lock().unwrap().clone();
     assert_eq!(timeline, vec!["synth:谢谢大家的支持！"]);

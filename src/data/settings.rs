@@ -510,7 +510,7 @@ pub fn role_name(role: &str) -> Option<&'static str> {
 pub fn role_hint(role: &str) -> &'static str {
     match role {
         "chat" => "直播间的回复、冷场搭话、对手势和画面的回应。要快，建议不思考。",
-        "read" => "照稿朗读打开「AI 编排」时，不改字，按内容插入情绪、动作和停顿。",
+        "read" => "口播视频的「AI 拆成提示词」和照稿朗读的「AI 编排」：不改字，按内容插入情绪、动作、动效和停顿。录制前做，不赶时间，建议思考。",
         "vision" => "摄像头画面：场景描述和看图回答。只能选能看图的服务商。",
         "search" => "回复需要实时信息时联网搜索。",
         "emotion" => "没有配置 TypeSafe 时，判断每句台词的情绪来切换动作。",
