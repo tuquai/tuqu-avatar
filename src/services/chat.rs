@@ -6,6 +6,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use crate::claw::client::HostProfile;
+use crate::data::host_lines;
 use crate::data::phrases::SentenceSplitter;
 use crate::data::settings::HostMode;
 use crate::data::moods::{ACTION_KIND, NEUTRAL};
@@ -258,8 +259,22 @@ fn speech_rules(
 /// Format rules for live comment replies (moods, actions, motion effects, no stage directions).
 pub fn live_format_rules(state: &AppState, session: &AvatarSession) -> String {
     let pi = state.settings.host_mode(None) == HostMode::Pi;
-    speech_rules(state, session, pi, false,
-        &session_moods(state, session), &session_action_tags(state, session))
+    let mut format_rules = speech_rules(state, session, pi, false,
+        &session_moods(state, session), &session_action_tags(state, session));
+    push_catchphrases(&mut format_rules, state, session);
+    format_rules
+}
+
+/// The host's catchphrases (data::host_lines), for its own persona only: a role has its own voice.
+fn push_catchphrases(format_rules: &mut String, state: &AppState, session: &AvatarSession) {
+    if session.role.lock().unwrap().is_some() {
+        return;
+    }
+    let note = host_lines::load(&state.paths.avatars_dir, &session.opt.avatar_id).prompt_note();
+    if !note.is_empty() {
+        format_rules.push('\n');
+        format_rules.push_str(&note);
+    }
 }
 
 fn unplayable_catalog_tags(state: &AppState) -> Option<regex::Regex> {
@@ -767,6 +782,9 @@ pub async fn run_llm_turn(
         } else {
             format_rules.push_str(&state.photo_desk.chat_prompt());
         }
+    }
+    if !opts.spontaneous {
+        push_catchphrases(&mut format_rules, &state, &session);
     }
     let mut sys_prompt = format!("{base_sys_prompt}\n{format_rules}");
 
@@ -1406,16 +1424,21 @@ fn emit_pi_fallback(session: &AvatarSession, fb: &crate::claw::client::PiFallbac
 }
 
 /// Starts a cached lead-in word of the turn's saved voice; the missing words of that voice are made
-/// in the background for later turns. None unless FILLER=1, and for a designed voice, another
-/// engine, or a host whose words were all deleted.
+/// in the background for later turns. The host's own fillers (data::host_lines) play unless the
+/// console turned them off; a host without them gets the tts config's words only with FILLER=1.
+/// None for a designed voice or another engine.
 fn start_filler(
     state: &Arc<AppState>,
     session: &Arc<AvatarSession>,
     talk_gen: u64,
     opts: &TurnOptions,
 ) -> Option<tokio::task::JoinHandle<()>> {
-    // off by default: replies start fast enough since they stream (Python plays them unless FILLER=0)
-    if !matches!(env::var("FILLER").as_deref().map(str::trim), Ok("1" | "true" | "on" | "yes")) {
+    let own = host_lines::load(&state.paths.avatars_dir, &session.opt.avatar_id);
+    let immersed = session.role.lock().unwrap().is_some();
+    let own = if immersed { Vec::new() } else { own.live_fillers().to_vec() };
+    // the bank's words are off by default: replies start fast enough since they stream
+    let env_on = matches!(env::var("FILLER").as_deref().map(str::trim), Ok("1" | "true" | "on" | "yes"));
+    if own.is_empty() && !env_on {
         return None;
     }
     let tts = opts.tts.as_ref()?;
@@ -1423,7 +1446,7 @@ fn start_filler(
         return None;
     }
     let voice_id = tts.get("voice_id").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty())?;
-    let texts = filler::texts_for(tts);
+    let texts = if own.is_empty() { filler::texts_for(tts) } else { own };
     if texts.is_empty() {
         return None;
     }

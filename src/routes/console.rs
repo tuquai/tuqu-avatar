@@ -18,6 +18,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::data::avatars::{
     avatar_clip_choices_and_actions, list_roles, load_persona, load_role, ready_avatars, valid_id,
 };
+use crate::data::host_voices;
 use crate::response::{json_error, json_ok, json_ok_empty, serve_file};
 use crate::services::effects;
 use crate::services::read_script;
@@ -65,7 +66,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/console/voices/design", post(design_voice))
 }
 
-async fn probe_voxcpm_voices(client: &reqwest::Client, base: &str) -> (bool, Vec<Value>) {
+pub(super) async fn probe_voxcpm_voices(client: &reqwest::Client, base: &str) -> (bool, Vec<Value>) {
     let url = format!("{base}/api/voices");
     let Ok(resp) = client.get(&url).send().await else {
         return (false, Vec::new());
@@ -118,7 +119,9 @@ async fn console_status(State(state): State<Arc<AppState>>) -> Response {
             let listed: Vec<Value> = effects.into_iter().map(|(key, name)| json!({ "key": key, "name": name })).collect();
             avatar_effects.insert(a.clone(), listed);
         }
-        if let Some(p) = load_persona(&state.paths.avatars_dir, a) {
+        if let Some(mut p) = load_persona(&state.paths.avatars_dir, a) {
+            let host = host_voices::load(&state.paths.host_voices_file, a);
+            host_voices::apply(&mut p, &host, vox_ok.then_some(vox_voices.as_slice()));
             avatar_personas.insert(a.clone(), p);
         }
     }

@@ -106,6 +106,50 @@ pub async fn design_voice_wav(base: &str, text: &str, description: &str, seed: u
     Ok(body.to_vec())
 }
 
+/// A designed voice speaking `text` with `seed`, whole, as a playable WAV. It goes through the
+/// stream endpoint because /api/voices/from-design keeps a voice the same way: the voice heard here
+/// is the voice kept. The stream's header leaves the sizes open; they are filled in.
+pub async fn design_sample_wav(base: &str, text: &str, description: &str, seed: u32) -> Result<Vec<u8>, String> {
+    let response = reqwest::Client::builder().timeout(Duration::from_secs(180)).build()
+        .map_err(|e| e.to_string())?.post(format!("{base}/api/voice-design/stream"))
+        .form(&[("text", text), ("description", description), ("seed", &seed.to_string())])
+        .send().await.map_err(|e| format!("voxcpm-tts unreachable: {e}"))?;
+    let status = response.status();
+    let body = response.bytes().await.map_err(|e| e.to_string())?;
+    if !status.is_success() {
+        let detail = String::from_utf8_lossy(&body);
+        return Err(format!("voxcpm 没有设计出声音（{status}）：{}", detail.chars().take(200).collect::<String>()));
+    }
+    close_wav(body.to_vec())
+}
+
+/// A 44-byte-header PCM WAV with its RIFF and data sizes set from its length.
+pub fn close_wav(mut wav: Vec<u8>) -> Result<Vec<u8>, String> {
+    if wav.len() < 44 || &wav[..4] != b"RIFF" || &wav[8..12] != b"WAVE" || &wav[36..40] != b"data" {
+        return Err("voxcpm 返回的试听声音不是 WAV".into());
+    }
+    let riff = u32::try_from(wav.len() - 8).map_err(|_| "试听声音太长")?;
+    wav[4..8].copy_from_slice(&riff.to_le_bytes());
+    wav[40..44].copy_from_slice(&(riff - 36).to_le_bytes());
+    Ok(wav)
+}
+
+/// Removes a saved voice from the library; one already gone counts as removed.
+pub async fn delete_voice(base: &str, voice_id: &str) -> Result<(), String> {
+    let id: String = utf8_percent_encode_path(voice_id);
+    let response = reqwest::Client::builder().timeout(Duration::from_secs(30)).build()
+        .map_err(|e| e.to_string())?.delete(format!("{base}/api/voices/{id}"))
+        .send().await.map_err(|e| format!("voxcpm-tts unreachable: {e}"))?;
+    match response.status().as_u16() {
+        200..=299 | 404 => Ok(()),
+        code => Err(format!("voxcpm 没有删掉音色（{code}）")),
+    }
+}
+
+fn utf8_percent_encode_path(s: &str) -> String {
+    percent_encoding::utf8_percent_encode(s, percent_encoding::NON_ALPHANUMERIC).to_string()
+}
+
 pub async fn lock_designed_voice(
     base: &str,
     seed: i64,
@@ -488,7 +532,7 @@ pub fn start_fill_phrases(
     if engine != "voxcpm2" || voice_id.trim().is_empty() {
         return Err("the pool needs a saved VoxCPM voice".to_string());
     }
-    let lines = state.phrases.lines(avatar)?;
+    let lines = state.phrases.spoken_lines(avatar)?;
     let total = lines.len();
     if !state.phrases.try_start_fill(engine, voice_id, total) {
         return Ok(false);
@@ -532,4 +576,21 @@ pub fn start_fill_phrases(
         }));
     });
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_streamed_wav_gets_its_sizes() {
+        let mut wav = b"RIFF\xff\xff\xff\xffWAVEfmt ".to_vec();
+        wav.extend_from_slice(&[16, 0, 0, 0, 1, 0, 1, 0, 0x80, 0x3e, 0, 0, 0, 0x7d, 0, 0, 2, 0, 16, 0]);
+        wav.extend_from_slice(b"data\xff\xff\xff\xff");
+        wav.extend_from_slice(&[0u8; 100]);
+        let closed = close_wav(wav).unwrap();
+        assert_eq!(u32::from_le_bytes(closed[4..8].try_into().unwrap()), 136);
+        assert_eq!(u32::from_le_bytes(closed[40..44].try_into().unwrap()), 100);
+        assert!(close_wav(b"not a wav".to_vec()).is_err());
+    }
 }

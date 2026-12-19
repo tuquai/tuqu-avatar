@@ -9,6 +9,8 @@ pub mod import;
 mod live_chat;
 mod local_guard;
 mod gift_show;
+mod host_lines;
+mod host_voice;
 mod rehearsal;
 mod public_live;
 pub mod vision;
@@ -73,6 +75,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .merge(session::routes())
         .merge(settings::routes())
         .merge(console::routes())
+        .merge(host_voice::routes())
+        .merge(host_lines::routes())
         .merge(roles::routes())
         .merge(live::routes())
         .merge(vision::routes())

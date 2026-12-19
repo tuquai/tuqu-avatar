@@ -107,7 +107,7 @@ Importing registers the lip sync on this machine. When it finishes, refresh the 
 ## 5. Have the host read its first line
 
 1. On the [preview page](http://127.0.0.1:18230/console.html), choose the host under 「监视器」 (Monitor), click 「连接」 (Connect) and wait for the picture.
-2. Under 「声音」 (Voice), choose VoxCPM2. Use an existing voice, or choose 「按描述设计音色」 (Design a voice from a description) and enter a description such as 「自然、清晰、语速适中的普通话」 (natural, clear Mandarin at a moderate pace).
+2. Under 「声音」 (Voice), choose VoxCPM2. A host speaks with the voice its package brought, or with any saved voice (another host's, say). To make a new one, upload a 5 to 20 second reference recording to clone, or click 「AI 按人设设计声音」 (design a voice from the persona) and pick one of three samples (「换一批」 gives three more). A new voice either replaces the host's current voice of its own (the package's included) or is kept beside it as "<host name>-2"; live, read-aloud videos and the rehearsal room all use it. 「AI 按人设写套话」 in the same panel writes the host's lead-in words, lines before a search and catchphrases, and records them ahead in the current voice. Lead-in words are on by default and can be turned off per host.
 3. Under 「说话」 (Speak), choose 「照稿朗读」 (Read script) and leave 「AI 编排情绪/动作/停顿」 (AI direction of mood, actions and pauses) unchecked.
 4. Enter 「你好，欢迎来到我的直播间。今天我们先试试声音和口型。」 (Hello, welcome to my live room. Today let's try the voice and lip sync first.) and click 「发送」 (Send) or press `Ctrl + Enter`.
 

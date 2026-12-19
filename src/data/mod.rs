@@ -6,3 +6,5 @@ pub mod moods;
 pub mod phrases;
 pub mod settings;
 pub mod vision;
+pub mod host_lines;
+pub mod host_voices;

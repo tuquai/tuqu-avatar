@@ -177,7 +177,25 @@ label.chk input { accent-color: var(--signal); }
 .voice-cfg { margin-top: 12px; display: grid; gap: 10px; }
 .voice-cfg .row { margin: 0; }
 .voice-cfg select, .voice-cfg input { flex: 1; min-width: 160px; }
-.voice-cfg input#vSeed { flex: 0 1 180px; min-width: 120px; }
+.vways { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: stretch; }
+.vmode { gap: 14px; font-size: 13px; color: var(--dim); }
+.vmode label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.vmode input { flex: none; min-width: 0; }
+.vcands { display: grid; gap: 8px; }
+.vlines { display: grid; gap: 8px; margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--line); }
+.vlines .row { align-items: center; gap: 12px; }
+.vtoggle { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--dim); cursor: pointer; margin-left: auto; }
+.vtoggle[hidden] { display: none; }
+.vtoggle input { flex: none; min-width: 0; }
+.vline-kind { display: grid; grid-template-columns: 76px 1fr; gap: 10px; align-items: start; }
+.vline-kind small { color: var(--faint); }
+.vline { display: inline-block; margin: 0 6px 6px 0; padding: 2px 8px; border-radius: 4px; font-size: 13px;
+         background: var(--panel-2); color: var(--dim); }
+.vline.ready { color: var(--ink); box-shadow: inset 0 0 0 1px var(--line-hi); border: 0; cursor: pointer; font: inherit; font-size: 13px; }
+.vline.ready:hover { box-shadow: inset 0 0 0 1px var(--signal); }
+.vline.playing { color: var(--signal); box-shadow: inset 0 0 0 1px var(--signal); }
+.vcand { display: grid; grid-template-columns: 56px 1fr auto; gap: 10px; align-items: center; font-size: 13px; }
+.vcand audio { width: 100%; height: 32px; }
 .drop { display: block; border: 1px dashed var(--line-hi); border-radius: 6px; padding: 14px; text-align: center;
         color: var(--dim); font-size: 13px; cursor: pointer; transition: border-color .15s, color .15s; }
 .drop:hover, .drop.over { border-color: var(--signal); color: var(--signal); }
@@ -404,7 +422,7 @@ const PRESETS = [
 
 let status = null, pc = null, sessionid = null, sse = null;
 let mode = 'echo', engine = store.get('engine', null);
-let lastSeed = null, lastText = ''; // voxcpm seed and text of the last sentence spoken (SSE 'start')
+let lastSeed = null; // voxcpm seed of the last sentence spoken (SSE 'start')
 let pending = [];   // sent messages waiting for the first 'start' event, for latency
 let speaking = 0;
 
@@ -467,10 +485,7 @@ function loadAvatarPersona() {
   personaOf = avatar;
   $('persona').value = p.system_prompt; store.set('persona', p.system_prompt);
   const voiced = p.voice_id && status.engines.voxcpm2?.voices.some((v) => v.id === p.voice_id);
-  if (voiced) {
-    engine = 'voxcpm2'; store.set('engine', engine); renderEngines();
-    $('vVoice').value = p.voice_id; $('vVoice').onchange();
-  }
+  if (voiced) { engine = 'voxcpm2'; store.set('engine', engine); renderEngines(); }
   log('ok', `已载入「${p.name}」的人设${voiced ? '和声音' : '（还没有为她挑声音）'}`, '人设');
 }
 
@@ -492,32 +507,7 @@ function renderVoiceCfg() {
   const e = status.engines[engine], box = $('voiceCfg');
   const saved = store.get('voice.' + engine, {});
   if (engine === 'voxcpm2') {
-    box.innerHTML = `
-      <div class="row"><select id="vVoice"><option value="">按描述设计音色 ↓</option>
-        ${e.voices.map((v) => `<option value="${v.id}">克隆音色：${v.name}</option>`).join('')}</select></div>
-      <div class="row"><input type="text" id="vDesc" placeholder="音色描述"></div>
-      <div class="row"><input type="number" id="vSeed" min="0" step="1" placeholder="seed：留空 = 随机">
-        <button id="vSeedLast" title="把上一句用的 seed 填进来">用上一句的</button>
-        <button id="vLock" title="把这个 seed 说的那句话存成克隆音色，以后每句都是这个人">固定音色</button></div>
-      <div class="hint" id="vLockMsg">按描述设计时每句话都会换一个人，seed 只能让同一句话重复；喜欢哪一句的声音，点「用上一句的」再点「固定音色」</div>
-      <label class="drop${e.ok ? '' : ' off'}" id="vDrop">把参考语音拖到这里（或点击选择）→ 克隆并存入语音库
-        <input type="file" accept="audio/*" hidden></label>
-      <div class="hint" id="vDropMsg">5–20 秒、只有一个人说话、没有背景音乐最好；文件名就是音色名</div>`;
-    $('vVoice').value = saved.voice_id || '';
-    $('vDesc').value = saved.description ?? e.defaults.description;
-    $('vSeed').value = saved.seed ?? '';
-    const sync = () => { $('vDesc').disabled = $('vLock').disabled = !!$('vVoice').value; saveVoice(); };
-    $('vVoice').onchange = sync; $('vDesc').oninput = saveVoice; $('vSeed').oninput = saveVoice; sync();
-    $('vSeedLast').onclick = () => {
-      if (lastSeed === null) { log('err', '还没有说过话，没有可用的 seed', 'seed'); return; }
-      $('vSeed').value = lastSeed; saveVoice();
-    };
-    $('vLock').onclick = lockVoice;
-    const drop = $('vDrop'), pick = drop.querySelector('input');
-    drop.ondragover = (ev) => { ev.preventDefault(); drop.classList.add('over'); };
-    drop.ondragleave = () => drop.classList.remove('over');
-    drop.ondrop = (ev) => { ev.preventDefault(); drop.classList.remove('over'); if (ev.dataTransfer.files[0]) cloneVoice(ev.dataTransfer.files[0]); };
-    pick.onchange = () => { if (pick.files[0]) cloneVoice(pick.files[0]); };
+    renderHostVoice(e, saved);
   } else {
     box.innerHTML = `<div class="row"><select id="vVoice">
       ${e.voices.map((v) => `<option value="${v.id}">${v.name}</option>`).join('')}</select></div>`;
@@ -559,53 +549,248 @@ async function loadPhrases(force) {
 }
 
 function voiceCfg() {
-  if (engine === 'voxcpm2') return { engine, voice_id: $('vVoice').value, description: $('vDesc').value.trim(), seed: $('vSeed').value.trim() };
+  if (engine === 'voxcpm2') return { engine, voice_id: $('vVoice').value, description: status.engines.voxcpm2?.defaults?.description || '', seed: '' };
   return { engine, voice: $('vVoice').value };
 }
 function saveVoice() { store.set('voice.' + engine, voiceCfg()); loadPhrases(); checkLink(); }
 
-// the voice of one designed sentence becomes a cloned voice: the sentence spoken with this seed,
-// or an anchor sentence when none was (the server picks it)
-async function lockVoice() {
-  const seed = $('vSeed').value.trim() || (lastSeed ?? '');
-  const msg = (cls, text) => { const el = $('vLockMsg'); el.className = 'hint ' + cls; el.textContent = text; };
-  if (seed === '') return msg('bad', '先说一句话再点「用上一句的」，或者填一个 seed');
-  const text = String(lastSeed) === String(seed) ? lastText : '';
-  $('vLock').disabled = true;
-  msg('busy', `正在固定 seed ${seed} 的声音…` + (text ? `（用「${text}」这句）` : '（这个 seed 还没说过话，用一句开场白）'));
+// The host's voice (VoxCPM2), kept by the service so live, video and the rehearsal room all use it. Three ways:
+// its package's voice, any other saved voice, a voice cloned from an uploaded clip, or one designed from its persona: the persona
+// model describes a voice and writes a line, three voices say it, and the one chosen is kept. A new voice either
+// replaces the current one made here (覆盖) or is kept beside it as "<name>-2", "-3"… (并存); it is used at once.
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const hostOf = () => status?.avatar_personas?.[$('avatar').value];
+let design = null;   // { avatar, description, text } of the voice being designed
+function renderHostVoice(e, saved) {
+  const p = hostOf(), box = $('voiceCfg');
+  // the host's own voices first, then every other saved voice (another host's, say): any can be used
+  const own = p ? p.voices || [] : [];
+  const others = e.voices.filter((v) => !own.some((o) => o.id === v.id));
+  const opts = (list) => list.map((v) => `<option value="${esc(v.id)}">${esc(v.name)}</option>`).join('');
+  box.innerHTML = `
+    <div class="row"><select id="vVoice">${!own.length && !others.length ? '<option value="">还没有声音：用下面两种方式做一个</option>'
+      : (own.length ? `<optgroup label="${esc(p.name)}的声音">${opts(own)}</optgroup>` : '')
+        + (others.length ? (own.length ? `<optgroup label="语音库里的其他声音">${opts(others)}</optgroup>` : opts(others)) : '')}</select></div>
+    ${p ? `<div class="vways">
+      <label class="drop${e.ok ? '' : ' off'}" id="vDrop">上传参考声音，克隆成${esc(p.name)}的声音
+        <input type="file" accept="audio/*" hidden></label>
+      <button id="vDesign"${e.ok ? '' : ' disabled'}>AI 按人设设计声音</button></div>
+    <div class="hint">5–20 秒、只有一个人说话、没有背景音乐的录音最好</div>
+    <div class="row vmode" id="vMode"></div>
+    <div class="vdesign" id="vDesignBox" hidden>
+      <div class="hint" id="vBrief"></div>
+      <div class="vcands" id="vCands"></div>
+      <div class="row"><button id="vMore">换一批</button></div>
+    </div>` : ''}
+    <div class="hint" id="vMsg"></div>
+    ${p ? `<div class="vlines" id="vLines">
+      <div class="row"><b>${esc(p.name)}的套话</b><button id="vLinesMake"${e.ok ? '' : ' disabled'}>AI 按人设写套话</button>
+        <label class="vtoggle" hidden><input type="checkbox" id="vFillers"> 回答前先说垫话</label></div>
+      <div class="hint" id="vLinesMsg"></div>
+      <div id="vLinesList"></div></div>` : ''}`;
+  $('vVoice').value = p ? p.voice_id || '' : saved.voice_id || others[0]?.id || '';
+  $('vVoice').onchange = p ? () => useHostVoice($('vVoice').value) : saveVoice;
+  saveVoice();
+  if (!p) return;
+  showSaveMode();
+  const drop = $('vDrop'), file = drop.querySelector('input');
+  drop.ondragover = (ev) => { ev.preventDefault(); drop.classList.add('over'); };
+  drop.ondragleave = () => drop.classList.remove('over');
+  drop.ondrop = (ev) => { ev.preventDefault(); drop.classList.remove('over'); if (ev.dataTransfer.files[0]) uploadHostVoice(ev.dataTransfer.files[0]); };
+  file.onchange = () => { if (file.files[0]) uploadHostVoice(file.files[0]); };
+  $('vDesign').onclick = startDesign;
+  $('vLinesMake').onclick = makeHostLines;
+  $('vFillers').onchange = () => setHostFillers($('vFillers').checked);
+  loadHostLines();
+  $('vMore').onclick = sampleBatch;
+  if (design?.avatar === $('avatar').value) showDesign();
+}
+const voiceMsg = (cls, text) => { const el = $('vMsg'); if (el) { el.className = 'hint ' + cls; el.textContent = text; } };
+// 并存 names the new voice "<name>-N"; 覆盖 replaces the host's current voice, the package's included,
+// and is not offered while it borrows a voice that is not its own
+function showSaveMode() {
+  const p = hostOf(), el = $('vMode');
+  if (!p || !el) return;
+  const names = (p.voices || []).map((v) => v.name);
+  let n = 2; while (names.includes(`${p.name}-${n}`)) n++;
+  const current = (p.voices || []).find((v) => v.id === p.voice_id);
+  const mode = current && el.querySelector('input:checked')?.value || 'keep';
+  el.innerHTML = `<span class="hint">新声音：</span>
+    <label><input type="radio" name="vMode" value="keep"> 并存，叫「${esc(p.name)}-${n}」</label>
+    ${current ? `<label><input type="radio" name="vMode" value="overwrite"> 覆盖「${esc(current.name)}」</label>` : ''}`;
+  el.querySelector(`input[value="${mode}"]`).checked = true;
+}
+// a voice's name: from the service's answer first (a voice saved just now is not in the status yet)
+const voiceName = (id, fresh = []) => [...fresh, ...(hostOf()?.voices || []), ...(status.engines.voxcpm2?.voices || [])].find((v) => v.id === id)?.name || id;
+const saveMode = () => $('vMode')?.querySelector('input:checked')?.value || 'keep';
+// the service answered with the host's voices: show them and speak with the current one
+async function hostVoiceChanged(view, said) {
+  const p = status.avatar_personas?.[view.avatar];
+  if (p) Object.assign(p, { voice_id: view.voice_id, voice_source: view.voice_source, voices: view.voices });
+  loadStatus.sig = null; await loadStatus();   // the voice library may have changed: re-renders the panel
+  voiceMsg('good', said);
+}
+async function hostVoicePost(path, body) {
+  const json = !(body instanceof FormData);
+  const r = await fetch('/api/console/host-voice/' + path, { method: 'POST', body: json ? JSON.stringify(body) : body,
+    headers: json ? { 'Content-Type': 'application/json' } : {} }).then((r) => r.json());
+  if (r.code !== 0) throw new Error(r.msg);
+  return r.data;
+}
+async function useHostVoice(voiceId) {
+  const p = hostOf();
   try {
-    const r = await fetch('/api/console/voices/design', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, seed: +seed, description: $('vDesc').value.trim() }) }).then((r) => r.json());
-    if (r.code !== 0) throw new Error(r.msg);
-    store.set('voice.voxcpm2', { ...voiceCfg(), voice_id: r.data.id });
-    loadStatus.sig = null; await loadStatus();   // re-renders with the new voice selected
-    $('vLockMsg').className = 'hint good';
-    $('vLockMsg').textContent = `已固定并选中「${r.data.name}」：之后每句都是这个声音（下拉框选「按描述设计音色」可以换回去）`;
-    log('say', `固定音色：${r.data.name}`, 'seed ' + seed);
+    const view = await hostVoicePost('use', { avatar: $('avatar').value, voice_id: voiceId });
+    const name = voiceName(view.voice_id, view.voices);
+    await hostVoiceChanged(view, `${p.name}现在用「${name}」说话；已打开的开播页要刷新才会换`);
   } catch (e) {
-    $('vLock').disabled = false;
-    msg('bad', '固定失败：' + e.message);
+    $('vVoice').value = p.voice_id || '';
+    voiceMsg('bad', '换声音失败：' + e.message);
+  }
+}
+async function uploadHostVoice(file) {
+  const p = hostOf(), form = new FormData();
+  form.append('avatar', $('avatar').value); form.append('mode', saveMode()); form.append('audio', file);
+  $('vDrop').classList.add('off');
+  voiceMsg('busy', `正在用「${file.name}」克隆${p.name}的声音…（第一次要加载模型，约 30 秒）`);
+  try {
+    const view = await hostVoicePost('upload', form);
+    const name = voiceName(view.voice_id, view.voices);
+    await hostVoiceChanged(view, `已保存为「${name}」，${p.name}现在用这个声音说话`);
+  } catch (e) {
+    $('vDrop')?.classList.remove('off');
+    voiceMsg('bad', '克隆失败：' + e.message);
+  }
+}
+function showDesign() {
+  const box = $('vDesignBox');
+  if (!box || !design) return;
+  box.hidden = false;
+  $('vBrief').textContent = `声音：${design.description}　试听：${design.text}`;
+  $('vCands').replaceChildren(...design.cands.map((c, i) => {
+    const el = document.createElement('div');
+    el.className = 'vcand';
+    el.innerHTML = c.audio ? `<span>候选 ${i + 1}</span><audio controls preload="auto" src="${c.audio}"></audio><button>选这个</button>`
+      : `<span>候选 ${i + 1}</span><span class="hint ${c.error ? 'bad' : 'busy'}">${c.error ? esc(c.error) : '正在生成…'}</span>`;
+    const pick = el.querySelector('button');
+    if (pick) pick.onclick = () => keepDesign(c.seed);
+    return el;
+  }));
+  $('vMore').disabled = design.busy;
+}
+async function startDesign() {
+  const avatar = $('avatar').value, p = hostOf();
+  $('vDesign').disabled = true;
+  voiceMsg('busy', `正在按${p.name}的人设构思声音…`);
+  try {
+    const s = await hostVoicePost('suggest', { avatar });
+    design = { avatar, description: s.description, text: s.text, cands: [] };
+    voiceMsg('', '听一听，挑一个满意的；都不喜欢就换一批');
+    await sampleBatch();
+  } catch (e) {
+    voiceMsg('bad', '设计失败：' + e.message);
+  } finally {
+    if ($('vDesign')) $('vDesign').disabled = false;
+  }
+}
+// three new voices saying the line, one after another (one GPU)
+async function sampleBatch() {
+  const d = design;
+  if (!d || d.busy) return;
+  d.busy = true;
+  d.cands = [{}, {}, {}];
+  showDesign();
+  for (const c of d.cands) {
+    try { Object.assign(c, await hostVoicePost('sample', { description: d.description, text: d.text })); }
+    catch (e) { c.error = '没生成出来：' + e.message; }
+    if (design === d) showDesign();
+  }
+  d.busy = false;
+  if (design === d) showDesign();
+}
+async function keepDesign(seed) {
+  const d = design, p = hostOf();
+  $('vDesignBox').querySelectorAll('button').forEach((b) => { b.disabled = true; });
+  voiceMsg('busy', '正在保存这个声音…');
+  try {
+    const view = await hostVoicePost('design', { avatar: d.avatar, description: d.description, text: d.text, seed, mode: saveMode() });
+    design = null;
+    const name = voiceName(view.voice_id, view.voices);
+    await hostVoiceChanged(view, `已保存为「${name}」，${p.name}现在用这个声音说话`);
+  } catch (e) {
+    showDesign();
+    voiceMsg('bad', '保存失败：' + e.message);
   }
 }
 
-async function cloneVoice(file) {
-  const name = file.name.replace(/\.[^.]+$/, '');
-  const msg = (cls, text) => { const el = $('vDropMsg'); el.className = 'hint ' + cls; el.textContent = text; };
-  $('vDrop').classList.add('off');
-  msg('busy', `正在克隆「${name}」…（识别参考文本；第一次还要加载模型，约 30 秒）`);
+// The host's own lines (fillers before a reply, lines before a search, catchphrases), written by the persona
+// model and spoken ahead in the host's current voice; a new voice speaks them again by itself.
+let linesTimer = null;
+const LINE_KINDS = [['fillers', '垫话', '观众问完、回答之前'], ['holding', '查资料前', '要去搜索的时候'], ['catchphrases', '口头禅', '回答里偶尔用']];
+function showHostLines(d) {
+  const list = $('vLinesList');
+  if (!list || d.avatar !== $('avatar').value) return;
+  const all = LINE_KINDS.flatMap(([k]) => d[k]);
+  const ready = all.filter((l) => l.ready).length;
+  $('vLinesMake').textContent = all.length ? '重新写一批' : 'AI 按人设写套话';
+  const toggle = $('vFillers').closest('label');
+  toggle.hidden = !d.fillers.length;
+  $('vFillers').checked = d.fillers_on;
+  list.innerHTML = all.length ? LINE_KINDS.filter(([k]) => d[k].length).map(([k, name, when]) => `<div class="vline-kind">
+      <span class="hint">${name}<br><small>${when}</small></span>
+      <div>${d[k].map((l, i) => l.ready ? `<button class="vline ready" data-kind="${k}" data-i="${i}" title="点一下试听">▶ ${esc(l.text)}</button>`
+        : `<span class="vline" title="还没录好">${esc(l.text)}</span>`).join('')}</div>
+    </div>`).join('') : '';
+  list.querySelectorAll('button.vline').forEach((b) => { b.onclick = () => playLine(b); });
+  $('vLinesMsg').className = 'hint' + (all.length && ready < all.length ? ' busy' : '');
+  $('vLinesMsg').textContent = !all.length ? '还没有套话：让 AI 按人设写一批，会用当前声音提前录好，开口更快、更像这个主播'
+    : !d.voice_id ? '主播还没有声音，套话录不了'
+    : ready < all.length ? `正在用当前声音录 ${ready}/${all.length}（有人说话时会等）` : `已用当前声音录好 ${all.length} 句`;
+  clearTimeout(linesTimer);
+  if (d.voice_id && all.length && ready < all.length) linesTimer = setTimeout(loadHostLines, 2000);
+}
+// one line's recording in the host's current voice; a second click stops it
+const linePlayer = new Audio();
+function playLine(button) {
+  const src = '/api/console/host-lines/audio?' + new URLSearchParams({ avatar: $('avatar').value, kind: button.dataset.kind, i: button.dataset.i });
+  const again = linePlayer.dataset.src === src && !linePlayer.paused;
+  linePlayer.pause();
+  document.querySelectorAll('button.vline.playing').forEach((b) => b.classList.remove('playing'));
+  if (again) return;
+  linePlayer.dataset.src = src;
+  linePlayer.src = src;
+  button.classList.add('playing');
+  linePlayer.onended = linePlayer.onerror = () => button.classList.remove('playing');
+  linePlayer.play().catch(() => button.classList.remove('playing'));
+}
+async function loadHostLines() {
+  const avatar = $('avatar').value;
+  if (!hostOf()) return;
+  const r = await fetch('/api/console/host-lines?' + new URLSearchParams({ avatar })).then((r) => r.json()).catch(() => null);
+  if (r?.code === 0) showHostLines(r.data);
+}
+async function makeHostLines() {
+  const p = hostOf();
+  $('vLinesMake').disabled = true;
+  $('vLinesMsg').className = 'hint busy';
+  $('vLinesMsg').textContent = `正在按${p.name}的人设写套话…`;
   try {
-    const form = new FormData();
-    form.append('audio', file); form.append('name', name);
-    const r = await fetch('/api/console/voices', { method: 'POST', body: form }).then((r) => r.json());
+    const r = await fetch('/api/console/host-lines/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ avatar: $('avatar').value }) }).then((r) => r.json());
     if (r.code !== 0) throw new Error(r.msg);
-    store.set('voice.voxcpm2', { ...voiceCfg(), voice_id: r.data.id });
-    loadStatus.sig = null; await loadStatus();   // re-renders with the new voice selected
-    msg('good', `已存入语音库并选中：${r.data.name}` + (r.data.reference_text ? `（识别为「${r.data.reference_text}」）` : '（没识别出文字，只按音色克隆）'));
-    log('say', `新音色：${r.data.name}`, 'clone');
+    showHostLines(r.data);
   } catch (e) {
-    $('vDrop').classList.remove('off');
-    msg('bad', '克隆失败：' + e.message);
+    $('vLinesMsg').className = 'hint bad';
+    $('vLinesMsg').textContent = '写套话失败：' + e.message;
+  } finally {
+    if ($('vLinesMake')) $('vLinesMake').disabled = false;
   }
+}
+async function setHostFillers(on) {
+  const r = await fetch('/api/console/host-lines/fillers', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ avatar: $('avatar').value, on }) }).then((r) => r.json());
+  if (r.code === 0) { showHostLines(r.data); log('ok', on ? '回答前会先说一句垫话' : '垫话已关闭', '套话'); }
+  else log('err', '改不了垫话：' + r.msg, '套话');
 }
 
 /* ── picture quality (settings page 画质, the same setting) ── */
@@ -860,7 +1045,7 @@ function openSSE() {
     if (ev.status === 'start') {
       let tag = '';
       if (pending.length) { const p = pending.shift(); tag = ((performance.now() - p) / 1000).toFixed(1) + 's'; }
-      if (ev.seed != null) { lastSeed = ev.seed; lastText = ev.text; tag += (tag ? ' · ' : '') + 'seed ' + ev.seed; }
+      if (ev.seed != null) { lastSeed = ev.seed; tag += (tag ? ' · ' : '') + 'seed ' + ev.seed; }
       log('say', ev.text, tag);
       $('subtitle').textContent = ev.text; $('subtitle').classList.add('on');
       speaking++; setSpeaking(true);
@@ -1088,7 +1273,7 @@ $('outputAspect').onchange = $('outputFit').onchange = () => {
 };
 $('avatar').addEventListener('change', () => {
   loadOutput();
-  showMoods(); showActions(); personaOf = null; loadAvatarPersona(); loadPhrases(); fillLinkForm();
+  showMoods(); showActions(); personaOf = null; loadAvatarPersona(); renderVoiceCfg(); fillLinkForm();
 });
 loadStatus().then(loadLinks).catch((e) => log('err', '读取状态失败：' + e.message, 'api'));
 setInterval(() => { if (status) loadStatus().catch(() => {}); }, 15000);

@@ -71,9 +71,13 @@ fn search_query(reply: &str) -> Option<String> {
     Some(query)
 }
 
-/// What the avatar says at once when a comment needs a search, before the answer is ready.
-fn holding_line(event: &Value, blocked: &[String]) -> String {
+/// What the avatar says at once when a comment needs a search, before the answer is ready: one of
+/// the host's own lines when it has them (spoken ahead in its voice, so it plays at once).
+fn holding_line(event: &Value, blocked: &[String], own: &[String]) -> String {
     use rand::seq::IndexedRandom;
+    if let Some(line) = own.choose(&mut rand::rng()) {
+        return line.clone();
+    }
     let name = label(&event["name"], "这位朋友", blocked);
     let lines = [
         format!("{name}这个问题我查一下。"),
@@ -374,7 +378,12 @@ pub(super) async fn respond(
                     Ok(text) => match search_query(&text) {
                         None => Ok(text),
                         Some(query) => {
-                            let hold = holding_line(event, &blocked);
+                            let own = if session.role.lock().unwrap().is_some() {
+                                Vec::new()
+                            } else {
+                                crate::data::host_lines::load(&state.paths.avatars_dir, &session.opt.avatar_id).holding
+                            };
+                            let hold = holding_line(event, &blocked, &own);
                             let spoken =
                                 speak_sentence(&state, &session, &hold, generation, &opts, None);
                             let answer = async {
@@ -487,11 +496,13 @@ mod tests {
     #[test]
     fn the_holding_line_names_the_viewer_unless_the_name_is_blocked() {
         for _ in 0..20 {
-            let line = holding_line(&json!({"name":"小鱼"}), &[]);
+            let line = holding_line(&json!({"name":"小鱼"}), &[], &[]);
             assert!(line.contains("查"), "{line}");
-            let hidden = holding_line(&json!({"name":"屏蔽词"}), &["屏蔽".into()]);
+            let hidden = holding_line(&json!({"name":"屏蔽词"}), &["屏蔽".into()], &[]);
             assert!(!hidden.contains("屏蔽"), "{hidden}");
         }
+        let own = ["等我翻翻资料哦。".to_owned()];
+        assert_eq!(holding_line(&json!({"name":"小鱼"}), &[], &own), own[0], "the host's own line");
     }
 
     #[test]

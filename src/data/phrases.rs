@@ -199,6 +199,19 @@ impl PhraseStore {
             .unwrap_or_default())
     }
 
+    /// The pool's lines and the host's own cached ones (data::host_lines), once each: what is
+    /// spoken ahead in a voice.
+    pub fn spoken_lines(&self, avatar: &str) -> Result<Vec<String>, String> {
+        let mut seen = HashSet::new();
+        let own = super::host_lines::load(&self.avatars_dir, avatar).cached_lines();
+        Ok(self
+            .lines(avatar)?
+            .into_iter()
+            .chain(own)
+            .filter(|l| seen.insert(normalize_line(l)))
+            .collect())
+    }
+
     fn save_lines(&self, avatar: &str, lines: &[String]) -> Result<(), String> {
         let path = self.phrases_file(avatar)?;
         if let Some(parent) = path.parent() {

@@ -254,6 +254,7 @@ struct MockCounters {
     mcp_submitted: Mutex<Vec<Value>>,
     skill_calls: Mutex<Vec<Value>>,
     tuqu_fail: std::sync::atomic::AtomicBool,
+    deleted_voices: Mutex<Vec<String>>,
 }
 
 async fn spawn_mock_externals() -> (String, Arc<MockCounters>) {
@@ -263,6 +264,7 @@ async fn spawn_mock_externals() -> (String, Arc<MockCounters>) {
         mcp_submitted: Mutex::new(Vec::new()),
         skill_calls: Mutex::new(Vec::new()),
         tuqu_fail: std::sync::atomic::AtomicBool::new(false),
+        deleted_voices: Mutex::new(Vec::new()),
     });
 
     let router = Router::new()
@@ -311,8 +313,20 @@ async fn spawn_mock_externals() -> (String, Arc<MockCounters>) {
         // VoxCPM2 voices list + clone + from-design + streams
         .route(
             "/api/voices",
-            get(|| async { Json(json!([{ "id": "v1", "name": "温柔女声" }])) })
+            get(|| async { Json(json!([
+                { "id": "v1", "name": "温柔女声" },
+                { "id": "v_designed", "name": "锁定音色" },
+                { "id": "v_cloned", "name": "克隆音色" },
+                { "id": "v_luna", "name": "露娜" }
+            ])) })
                 .post(|| async { Json(json!({ "id": "v_cloned", "name": "克隆音色" })) }),
+        )
+        .route(
+            "/api/voices/{id}",
+            axum::routing::delete(|State(c): State<Arc<MockCounters>>, axum::extract::Path(id): axum::extract::Path<String>| async move {
+                c.deleted_voices.lock().unwrap().push(id);
+                Json(json!({ "ok": true }))
+            }),
         )
         .route(
             "/api/voices/from-design",
@@ -3124,4 +3138,157 @@ async fn live_events_posted_by_local_tools_reach_the_console_stream() {
         .unwrap();
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
     assert!(rx.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn a_host_gets_lines_written_from_its_persona_spoken_in_its_voice_and_kept_over_a_reimport() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (url, counters) = spawn_mock_externals().await;
+    let (_dir, state, app) = setup_test_env();
+    unsafe { std::env::set_var("VOXCPM_URL", &url); }
+    state.settings.save(&json!({
+        "keys": { "deepseek": "sk-test-key" },
+        "base_urls": { "deepseek": format!("{url}/v1") },
+        "roles": { "persona": { "provider": "deepseek", "model": "deepseek-flash", "thinking": "off" } }
+    })).unwrap();
+    let persona = state.paths.avatars_dir.join("test_host").join("persona.json");
+    let import = || fs::write(&persona, json!({
+        "name": "测试主播", "system_prompt": "你是测试主播，活泼开朗。", "voice_id": "v1"
+    }).to_string()).unwrap();
+    import();
+
+    let (_, none) = get_json(&app, "/api/console/host-lines?avatar=test_host").await;
+    assert_eq!((none["data"]["fillers"].as_array().map(Vec::len), none["data"]["fillers_on"].as_bool()), (Some(0), Some(false)));
+
+    *counters.llm_reply.lock().unwrap() = r#"{"fillers": ["嗯……让我想想啊。", "哎呀，这个嘛。", "好嘞好嘞。"],
+        "holding": ["这个我得查一查，马上告诉你。", "等我翻翻资料哦。"],
+        "catchphrases": ["宝子们冲呀！", "测试主播在这儿呢。", "稳稳的。"]}"#.into();
+    let (_, made) = post_json(&app, "/api/console/host-lines/generate", json!({"avatar": "test_host"})).await;
+    assert_eq!(made["code"], 0, "{made}");
+    assert_eq!(made["data"]["voice_id"], "v1", "spoken in the host's current voice");
+    assert_eq!(made["data"]["fillers_on"], true, "fillers are on for a host that has them");
+    assert_eq!(made["data"]["holding"][0]["text"], "这个我得查一查，马上告诉你。");
+
+    // the holding lines and catchphrases are spoken ahead into the phrase cache
+    let mut ready = 0;
+    for _ in 0..40 {
+        let (_, v) = get_json(&app, "/api/console/host-lines?avatar=test_host").await;
+        ready = ["holding", "catchphrases"].iter()
+            .flat_map(|k| v["data"][k].as_array().unwrap().clone())
+            .filter(|l| l["ready"] == true).count();
+        if ready == 5 { break; }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(ready, 5);
+    assert!(state.phrases.phrase_audio_path("voxcpm2", "v1", "等我翻翻资料哦。").is_file());
+
+    // a recorded line can be heard in the console
+    let resp = app.clone().oneshot(Request::builder()
+        .uri("/api/console/host-lines/audio?avatar=test_host&kind=holding&i=1").body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(resp.headers()[header::CONTENT_TYPE], "audio/wav");
+    let wav = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    assert!(wav.starts_with(b"RIFF") && wav.len() > 44);
+    let (_, missing) = get_json(&app, "/api/console/host-lines/audio?avatar=test_host&kind=holding&i=9").await;
+    assert_eq!(missing["code"], -1);
+
+    let (_, off) = post_json(&app, "/api/console/host-lines/fillers", json!({"avatar": "test_host", "on": false})).await;
+    assert_eq!(off["data"]["fillers_on"], false);
+    import();
+    let (_, after) = get_json(&app, "/api/console/host-lines?avatar=test_host").await;
+    assert_eq!(after["data"]["catchphrases"].as_array().unwrap().len(), 3, "a re-import keeps the lines");
+    assert_eq!(after["data"]["fillers_on"], false);
+
+    // a bad answer is refused, and the lines stay as they were
+    *counters.llm_reply.lock().unwrap() = "我不想写".into();
+    let (_, bad) = post_json(&app, "/api/console/host-lines/generate", json!({"avatar": "test_host"})).await;
+    assert_eq!(bad["code"], -1);
+    let (_, kept) = get_json(&app, "/api/console/host-lines?avatar=test_host").await;
+    assert_eq!(kept["data"]["fillers"].as_array().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn a_host_gets_voices_designed_from_its_persona_or_uploaded_and_keeps_them_over_a_reimport() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (url, counters) = spawn_mock_externals().await;
+    let (_dir, state, app) = setup_test_env();
+    unsafe { std::env::set_var("VOXCPM_URL", &url); }
+    state.settings.save(&json!({
+        "keys": { "deepseek": "sk-test-key" },
+        "base_urls": { "deepseek": format!("{url}/v1") },
+        "roles": { "persona": { "provider": "deepseek", "model": "deepseek-flash", "thinking": "off" } }
+    })).unwrap();
+    let persona = state.paths.avatars_dir.join("test_host").join("persona.json");
+    let import = || fs::write(&persona, json!({
+        "name": "测试主播", "system_prompt": "你是测试主播，活泼开朗。", "voice_id": "v1"
+    }).to_string()).unwrap();
+    import();
+    let host = |st: &Value| st["data"]["avatar_personas"]["test_host"].clone();
+    let names = |v: &Value| v["voices"].as_array().unwrap().iter().map(|v| v["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+
+    let (_, st) = get_json(&app, "/api/console/status").await;
+    assert_eq!((host(&st)["voice_source"].as_str(), names(&host(&st))), (Some("package"), vec!["温柔女声".to_owned()]),
+        "the package voice goes by its name in the library");
+
+    // the persona model describes the voice and writes a sample line
+    *counters.llm_reply.lock().unwrap() =
+        r#"{"description": "二十出头的年轻女性，声音清亮，语气活泼", "text": "大家好呀，欢迎来到直播间！"}"#.into();
+    let (_, s) = post_json(&app, "/api/console/host-voice/suggest", json!({"avatar": "test_host"})).await;
+    assert_eq!(s["data"]["description"], "二十出头的年轻女性，声音清亮，语气活泼");
+    let ask = json!({"description": s["data"]["description"], "text": s["data"]["text"]});
+    let (_, c) = post_json(&app, "/api/console/host-voice/sample", ask.clone()).await;
+    assert!(c["data"]["audio"].as_str().unwrap().starts_with("data:audio/wav;base64,UklGR"), "{c}");
+    assert!(c["data"]["seed"].is_u64());
+
+    // kept beside the package voice: <name>-2, and current at once
+    let mut keep = ask.clone();
+    keep["avatar"] = json!("test_host");
+    keep["seed"] = c["data"]["seed"].clone();
+    keep["mode"] = json!("keep");
+    let (_, k) = post_json(&app, "/api/console/host-voice/design", keep.clone()).await;
+    assert_eq!((k["data"]["voice_id"].as_str(), k["data"]["voice_source"].as_str()), (Some("v_designed"), Some("local")), "{k}");
+    assert_eq!(names(&k["data"]), ["温柔女声", "测试主播-2"]);
+
+    // an upload that overwrites replaces that voice, which leaves the library
+    let boundary = "host-voice";
+    let req = Request::builder().method("POST").uri("/api/console/host-voice/upload")
+        .header(header::CONTENT_TYPE, format!("multipart/form-data; boundary={boundary}"))
+        .body(Body::from(multipart_body(boundary, &[
+            ("avatar", None, None, b"test_host"), ("mode", None, None, b"overwrite"),
+            ("audio", Some("me.wav"), Some("audio/wav"), &minimal_wav_16k_bytes(500)),
+        ]))).unwrap();
+    let (_, u) = req_json(&app, req).await;
+    assert_eq!(u["data"]["voice_id"], "v_cloned", "{u}");
+    assert_eq!(names(&u["data"]), ["温柔女声", "测试主播-2"]);
+    assert_eq!(*counters.deleted_voices.lock().unwrap(), ["v_designed"]);
+
+    // a re-import rewrites persona.json; the voices made here stay
+    import();
+    let (_, st) = get_json(&app, "/api/console/status").await;
+    assert_eq!(host(&st)["voice_id"], "v_cloned");
+
+    // any saved voice can be used, another host's too; a borrowed voice is never overwritten
+    let (_, luna) = post_json(&app, "/api/console/host-voice/use", json!({"avatar": "test_host", "voice_id": "v_luna"})).await;
+    assert_eq!((luna["data"]["voice_id"].as_str(), luna["data"]["voice_source"].as_str()), (Some("v_luna"), Some("other")));
+    let mut over = keep.clone();
+    over["mode"] = json!("overwrite");
+    let (_, beside) = post_json(&app, "/api/console/host-voice/design", over.clone()).await;
+    assert_eq!(names(&beside["data"]), ["温柔女声", "测试主播-2", "测试主播-3"]);
+    assert_eq!(counters.deleted_voices.lock().unwrap().len(), 1, "露娜's voice stays");
+
+    // the package voice can be overwritten as well: the new voice takes its name
+    let (_, back) = post_json(&app, "/api/console/host-voice/use", json!({"avatar": "test_host", "voice_id": "v1"})).await;
+    assert_eq!(back["data"]["voice_source"], "package");
+    let (_, pkg) = post_json(&app, "/api/console/host-voice/design", over).await;
+    assert_eq!(pkg["data"]["voice_id"], "v_designed");
+    assert_eq!(names(&pkg["data"]), ["测试主播-2", "温柔女声"], "{pkg}");
+    assert_eq!(counters.deleted_voices.lock().unwrap().last().map(String::as_str), Some("v1"));
+    import();
+    let (_, st) = get_json(&app, "/api/console/status").await;
+    assert_eq!((host(&st)["voice_id"].as_str(), names(&host(&st)).len()), (Some("v_designed"), 2),
+        "a re-import does not bring the overwritten package voice back");
+
+    let (_, other) = post_json(&app, "/api/console/host-voice/use", json!({"avatar": "test_host", "voice_id": "nope"})).await;
+    assert_eq!(other["code"], -1);
+    let (_, nobody) = post_json(&app, "/api/console/host-voice/suggest", json!({"avatar": "nobody"})).await;
+    assert_eq!(nobody["code"], -1);
 }
