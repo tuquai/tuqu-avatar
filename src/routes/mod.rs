@@ -31,6 +31,18 @@ use crate::state::AppState;
 
 const MAX_BODY_SIZE: usize = 100 * 1024 * 1024; // 100 MB
 
+/// HTTP/2 (the HTTPS port) carries the host in the request URI, not a Host header. The checks in
+/// local_guard read the Host header, so without this an HTTPS page of this server looked like
+/// another site to them (refusing, among others, the owner passphrase of a link).
+async fn host_from_authority(mut req: Request<axum::body::Body>, next: Next) -> Response {
+    if !req.headers().contains_key(header::HOST)
+        && let Some(value) = req.uri().authority().and_then(|a| header::HeaderValue::from_str(a.as_str()).ok())
+    {
+        req.headers_mut().insert(header::HOST, value);
+    }
+    next.run(req).await
+}
+
 async fn revalidate_static_files(req: Request<axum::body::Body>, next: Next) -> Response {
     let mut res = next.run(req).await;
     if !res.headers().contains_key(header::CACHE_CONTROL) {
@@ -94,5 +106,6 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .merge(whep_routes)
         .merge(main_routes)
         .layer(DefaultBodyLimit::max(MAX_BODY_SIZE))
+        .layer(middleware::from_fn(host_from_authority))
         .with_state(state)
 }

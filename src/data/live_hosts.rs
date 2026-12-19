@@ -9,8 +9,11 @@ use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::fs;
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use uuid::Uuid;
 
 use crate::data::avatars::{load_role, ready_avatars};
 
@@ -25,6 +28,56 @@ pub struct LiveHost {
     pub intro: String,
     pub system_prompt: String,
     pub tts: Map<String, Value>,
+    // Only the on-disk record and the local operator's explicit view contain the passphrase.
+    #[serde(default, skip_serializing)]
+    owner: Option<LinkOwner>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct LinkOwner {
+    code: String,
+    revision: String,
+}
+
+impl std::fmt::Debug for LinkOwner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LinkOwner([redacted])")
+    }
+}
+
+fn spoken_words(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+impl LiveHost {
+    pub(crate) fn revision(&self) -> Option<&str> {
+        self.owner.as_ref().map(|o| o.revision.as_str())
+    }
+
+    pub(crate) fn recognizes(&self, text: &str) -> bool {
+        let Some(owner) = &self.owner else {
+            return false;
+        };
+        let words = spoken_words(text);
+        !words.is_empty() && words == spoken_words(&owner.code)
+    }
+
+    pub(crate) fn console_view(&self, local: bool) -> Value {
+        let mut host = json!(self);
+        if local {
+            host["owner_mode"] = json!(self.owner.is_some());
+            host["owner_code"] = json!(
+                self.owner
+                    .as_ref()
+                    .map(|o| o.code.as_str())
+                    .unwrap_or_default()
+            );
+        }
+        host
+    }
 }
 
 pub struct LiveHostsStore {
@@ -57,19 +110,47 @@ impl LiveHostsStore {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         let tmp = PathBuf::from(format!("{}.tmp", self.path.display()));
-        let encoded = serde_json::to_string_pretty(hosts).map_err(|e| e.to_string())?;
-        fs::write(&tmp, encoded).map_err(|e| e.to_string())?;
+        let rows: Vec<_> = hosts
+            .iter()
+            .map(|host| {
+                let mut row = json!(host);
+                if let Some(owner) = &host.owner {
+                    row["owner"] = json!(owner);
+                }
+                row
+            })
+            .collect();
+        let encoded = serde_json::to_vec_pretty(&rows).map_err(|e| e.to_string())?;
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .mode(0o600)
+            .open(&tmp)
+            .map_err(|e| e.to_string())?;
+        file.write_all(&encoded).map_err(|e| e.to_string())?;
         fs::rename(&tmp, &self.path).map_err(|e| e.to_string())?;
         Ok(())
     }
 
     pub fn publish(&self, params: &Value) -> Result<LiveHost, String> {
+        self.publish_from_console(params, false)
+    }
+
+    pub(crate) fn publish_from_console(
+        &self,
+        params: &Value,
+        local: bool,
+    ) -> Result<LiveHost, String> {
         let avatar = params
             .get("avatar")
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
-        if !ready_avatars(&self.avatars_dir).iter().any(|a| a == &avatar) {
+        if !ready_avatars(&self.avatars_dir)
+            .iter()
+            .any(|a| a == &avatar)
+        {
             return Err(format!("这个形象还不能直播：{avatar}"));
         }
         let role = params
@@ -124,7 +205,33 @@ impl LiveHostsStore {
             Some(idx) => hosts[idx].id.clone(),
             None => token_urlsafe_6(),
         };
+        let old = existing_idx.and_then(|idx| hosts[idx].owner.clone());
+        if !local
+            && (old.is_some()
+                || params.get("owner_mode").is_some()
+                || params.get("owner_code").is_some())
+        {
+            return Err("主人模式只能在内网或 Tailscale 直接打开的控制台里管理（不能经过公网入口或代理）".into());
+        }
+        let owner = match params.get("owner_mode") {
+            None => old,
+            Some(Value::Bool(false)) => None,
+            Some(Value::Bool(true)) => {
+                let code = params["owner_code"].as_str().unwrap_or_default().trim();
+                if spoken_words(code).is_empty() || code.chars().count() > 64 {
+                    return Err("请填写可以说出的暗号，最多 64 字".into());
+                }
+                old.filter(|o| o.code == code).or_else(|| {
+                    Some(LinkOwner {
+                        code: code.to_owned(),
+                        revision: Uuid::new_v4().to_string(),
+                    })
+                })
+            }
+            _ => return Err("主人模式设置无效".into()),
+        };
         let host = LiveHost {
+            owner,
             id,
             avatar,
             role,

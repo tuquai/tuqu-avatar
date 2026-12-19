@@ -50,6 +50,8 @@ const IN_WORLD_TOPICS: &[&str] = &[
 pub struct TurnOptions {
     /// Server-selected owner role for an authenticated private console turn.
     pub owner_model: Option<String>,
+    /// Set only by the live routes after checking the page's per-session credential.
+    pub link_owner: Option<String>,
     pub host_name: Option<String>,
     pub host_intro: Option<String>,
     pub system_prompt: Option<String>,
@@ -665,7 +667,8 @@ pub async fn run_llm_turn(
         session.role.lock().unwrap().is_none() && state.pi_harness.agent(model, None).is_some()
     });
     let host_mode = state.settings.host_mode(None);
-    let pi_hosts = owner_model.is_none() && host_mode == HostMode::Pi;
+    let link_owner = opts.link_owner.is_some();
+    let pi_hosts = !link_owner && owner_model.is_none() && host_mode == HostMode::Pi;
     // Pi left alone after failing (out of quota, logged out): the API answers meanwhile
     let pi_paused = if pi_hosts {
         state.llm().host_pi_paused()
@@ -681,7 +684,9 @@ pub async fn run_llm_turn(
             },
         );
     }
-    let pi_host_agent = if pi_hosts && pi_paused.is_none() {
+    let pi_host_agent = if link_owner {
+        opts.link_owner.clone()
+    } else if pi_hosts && pi_paused.is_none() {
         Some(host_pi_agent_name(&session))
     } else {
         None
@@ -713,7 +718,7 @@ pub async fn run_llm_turn(
     }
 
     // 2. Code-level confirmation state machine (uno_task / service_hub) BEFORE LLM
-    if !opts.spontaneous && owner_model.is_none() {
+    if !link_owner && !opts.spontaneous && owner_model.is_none() {
         let mut confirm_guard = session.confirm_state.lock().await;
         if let Some(direct_reply) = confirm_guard
             .handle_viewer_turn(&user_message, &state.integrations, &state.paths.code_root)
@@ -865,7 +870,7 @@ pub async fn run_llm_turn(
     }
     messages.push(json!({ "role": "user", "content": user_content }));
 
-    let tools = if opts.spontaneous || owner_model.is_some() {
+    let tools = if link_owner || opts.spontaneous || owner_model.is_some() {
         Vec::new()
     } else {
         confirm::available_tools()
@@ -1115,13 +1120,15 @@ pub async fn run_llm_turn(
         }
 
         let remembered = format!("{spoken}{started}");
-        if !opts.spontaneous && !remembered.is_empty() {
+        if !link_owner && !opts.spontaneous && !remembered.is_empty() {
             session.push_history(&attachment_memo(&user_message, &opts.attachments), &remembered);
         }
         if spoken.is_empty() {
             return (None, actual_backend, fell_back, Vec::new());
         }
-        session.chat_log.avatar(&spoken);
+        if !link_owner {
+            session.chat_log.avatar(&spoken);
+        }
         (Some(spoken), actual_backend, fell_back, trailing_actions)
     };
     let ((said, actual_backend, fell_back, trailing_actions), ()) = tokio::join!(write, speak);
@@ -1378,7 +1385,7 @@ pub(crate) fn sanitize_agent_segment(raw: &str) -> String {
     }
 }
 
-fn host_pi_agent_name(session: &AvatarSession) -> String {
+pub(crate) fn host_pi_agent_name(session: &AvatarSession) -> String {
     if let Some(role) = session.role.lock().unwrap().as_ref() {
         return format!("role-{}", sanitize_agent_segment(&role.id));
     }

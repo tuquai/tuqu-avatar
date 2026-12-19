@@ -44,6 +44,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/live/end", post(end_session))
         .route("/api/live/chat", post(live_chat))
         .route("/api/live/voice", post(live_voice))
+        .route("/api/live/owner/exit", post(exit_owner))
         .route("/api/live/scene", post(live_scene))
         .route(
             "/api/live/observe",
@@ -179,6 +180,75 @@ fn load_attachments(state: &AppState, ids: &[String]) -> Result<(Vec<Value>, Vec
     Ok((public_list, materials))
 }
 
+const LINK_TOKEN: &str = "x-link-owner";
+
+/// The owner agent of this page's unlock (session::LinkGrant), None without a token. A token that is
+/// not this session's, or is from before the link's passphrase changed, is refused (-403).
+fn authorized_agent(
+    session: &AvatarSession,
+    host: &LiveHost,
+    headers: &HeaderMap,
+) -> Result<Option<String>, Response> {
+    let Some(token) = headers.get(LINK_TOKEN) else {
+        return Ok(None);
+    };
+    let grant = session.link_grant.lock().unwrap();
+    if let Some(g) = grant.as_ref()
+        && g.host == host.id
+        && host.revision() == Some(&g.revision)
+        && token.as_bytes() == g.token.as_bytes()
+        && super::local_guard::not_cross_site(headers)
+    {
+        return Ok(Some(g.agent.clone()));
+    }
+    Err(crate::response::json_error_code("主人模式已失效，请重新说出暗号", -403))
+}
+
+async fn exit_owner(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let sid = body["sessionid"].as_str().unwrap_or_default();
+    let Some(session) = state.sessions.get_session(sid) else {
+        return json_error("session not found");
+    };
+    let old = {
+        let mut grant = session.link_grant.lock().unwrap();
+        let held = grant.as_ref().is_some_and(|g| {
+            body["host"] == g.host
+                && headers.get(LINK_TOKEN).is_some_and(|t| t.as_bytes() == g.token.as_bytes())
+        });
+        if held { grant.take() } else { None }
+    };
+    if let Some(grant) = old {
+        session.flush_talk();
+        state.pi_harness.end_link_owner(grant.agent);
+    }
+    json_ok_empty()
+}
+
+/// The passphrase was heard: this session gets a new token and its own owner agent, replacing any
+/// earlier unlock, and whatever the host was saying stops. The owner agent keeps the personality of
+/// the host (or role) this session talks with.
+fn unlock(state: &AppState, session: &AvatarSession, host: &LiveHost, revision: &str) -> Response {
+    let grant = crate::session::LinkGrant {
+        host: host.id.clone(),
+        revision: revision.to_owned(),
+        token: uuid::Uuid::new_v4().simple().to_string(),
+        agent: format!("link-owner-{}", uuid::Uuid::new_v4().simple()),
+    };
+    state.pi_harness.start_link_owner(&grant.agent, crate::services::chat::host_pi_agent_name(session));
+    let mut response = json_ok(json!({ "text": "", "owner_mode": true, "owner_token": grant.token }));
+    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    if let Some(old) = session.link_grant.lock().unwrap().replace(grant) {
+        state.pi_harness.end_link_owner(old.agent);
+    }
+    session.cancel_active_observation(true);
+    session.flush_talk();
+    response
+}
+
 fn spawn_viewer_say(
     state: Arc<AppState>,
     session: Arc<AvatarSession>,
@@ -189,6 +259,7 @@ fn spawn_viewer_say(
     scene: Option<String>,
     public_att: Vec<Value>,
     materials: Vec<WorkMaterial>,
+    link_owner: Option<String>,
 ) {
     session.cancel_active_observation(true);
     session.flush_talk();
@@ -197,7 +268,9 @@ fn spawn_viewer_say(
     } else {
         Some(public_att)
     };
-    session.chat_log.viewer(&text, "chat", att_opt);
+    if link_owner.is_none() {
+        session.chat_log.viewer(&text, "chat", att_opt);
+    }
 
     let effective_text = if text.is_empty() {
         WORK_NO_WORDS.to_string()
@@ -215,6 +288,7 @@ fn spawn_viewer_say(
         camera_jpeg: jpeg,
         camera_scene: scene,
         attachments: materials,
+        link_owner,
         ..Default::default()
     };
 
@@ -306,6 +380,9 @@ async fn end_session(State(state): State<Arc<AppState>>, Json(body): Json<Value>
 pub async fn close_session(state: &AppState, sid: &str) {
     if let Some(session) = state.sessions.get_session(sid) {
         session.cancel_active_observation(false);
+        if let Some(grant) = session.link_grant.lock().unwrap().take() {
+            state.pi_harness.end_link_owner(grant.agent);
+        }
     }
     state.scene_cache.drop_session(sid);
     state.sessions.remove_session(sid);
@@ -420,6 +497,11 @@ async fn live_chat(
         return json_error(format!("message must be 1 to {MAX_TEXT} characters"));
     }
 
+    let agent = match authorized_agent(&session, &host, &headers) {
+        Ok(agent) => agent,
+        Err(response) => return response,
+    };
+    let owner = agent.is_some();
     spawn_viewer_say(
         state,
         session,
@@ -430,8 +512,9 @@ async fn live_chat(
         scene,
         public_att,
         materials,
+        agent,
     );
-    json_ok_empty()
+    if owner { json_ok(json!({ "owner_mode": true })) } else { json_ok_empty() }
 }
 
 async fn live_voice(
@@ -511,6 +594,28 @@ async fn live_voice(
         Ok(t) => t,
         Err(_) => return json_error("voice not available"),
     };
+    // Match the entire STT result before truncation, logging, automatic transcription
+    // responses or starting any model turn. Never accept a client-supplied transcript.
+    let Some(current) = state.live_hosts.find_by_id(&host.id) else {
+        return json_error("host not available");
+    };
+    if !state.sessions.get_session(&q.sessionid).is_some_and(|s| Arc::ptr_eq(&s, &session)) {
+        return json_error("session not found");
+    }
+    if host.recognizes(&raw_text) || current.recognizes(&raw_text) {
+        if let Some(revision) = current.revision()
+            && host.revision() == Some(revision)
+            && super::local_guard::not_cross_site(&headers)
+        {
+            return unlock(&state, &session, &current, revision);
+        }
+        return json_error("链接设置已变化，请重试");
+    }
+    let agent = match authorized_agent(&session, &current, &headers) {
+        Ok(agent) => agent,
+        Err(response) => return response,
+    };
+    let owner = agent.is_some();
     let mut text: String = raw_text.trim().chars().take(MAX_TEXT).collect();
     if q.transcribe_only.as_deref() == Some("1") {
         if !text.chars().any(|c| c.is_alphanumeric()) {
@@ -530,10 +635,11 @@ async fn live_voice(
             scene,
             Vec::new(),
             Vec::new(),
+            agent,
         );
     }
 
-    json_ok(json!({ "text": text }))
+    json_ok(json!({ "text": text, "owner_mode": owner }))
 }
 
 #[derive(Deserialize)]

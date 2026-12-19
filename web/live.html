@@ -64,6 +64,9 @@ svg { display: block; width: 24px; height: 24px; fill: currentColor; }
 .pill svg { width: 16px; height: 16px; }
 .pill:hover { background: var(--line); }
 .pill:active { transform: scale(.98); }
+.pill.owner { background: var(--accent); color: var(--on-accent); font-size: 14px; line-height: 20px; font-weight: 600; }
+.pill.owner:hover { background: var(--accent); transform: scale(1.04); }
+.pill.owner[hidden] { display: none; }
 .app:not(.idle) .pill span { display: none; }
 
 /* ── start ─────────────────────────────────────────── */
@@ -241,6 +244,7 @@ svg { display: block; width: 24px; height: 24px; fill: currentColor; }
         <div><b id="whoName"></b><span><i></i><span id="whoState"></span></span></div>
       </div>
       <button class="pill" id="openHosts" aria-label="选择主播" title="选择主播" aria-controls="hosts" aria-expanded="false" hidden><svg><use href="#i-hosts"/></svg><span>换主播</span></button>
+      <button class="pill owner" id="exitOwner" title="退出主人模式，回到和主播聊天" hidden>主人模式 · 退出</button>
       <button class="round" id="camera" aria-label="打开摄像头" aria-pressed="false" title="摄像头：让主播看到你"><svg><use href="#i-camera"/></svg></button>
       <button class="round" id="sound" aria-label="关闭声音" title="声音" hidden><svg><use id="soundIcon" href="#i-sound"/></svg></button>
       <button class="round" id="end" aria-label="结束对话" title="结束对话" hidden><svg><use href="#i-x"/></svg></button>
@@ -326,6 +330,10 @@ let rec = null, micOpening = null, audioRestoreTimer = null;
 let ContinuousVad, PlaybackMonitor;
 let autoVoice = null, viewerReply = null, observationReply = null, remoteSpeech = null;
 let cooldownUntil = 0, cooldownTimer = null, nextReply = 0;
+// Owner mode: the server hands this page a token when the link's spoken passphrase is heard. It lives
+// only in memory (never in the URL or storage) and goes with each chat and voice request.
+let ownerToken = null;
+const ownerHeaders = () => (ownerToken ? { 'x-link-owner': ownerToken } : {});
 const observations = new ObservationPlayer((id, text) => {
   if (lastObservation !== id) {
     lastObservation = id;
@@ -427,6 +435,36 @@ function step(delta) {
 function openHosts() { $('app').classList.add('open'); $('openHosts').setAttribute('aria-expanded', 'true'); $('hostList').querySelector('button')?.focus(); }
 function closeHosts() { $('app').classList.remove('open'); $('openHosts').setAttribute('aria-expanded', 'false'); }
 
+/* ── owner mode ────────────────────────────────────── */
+function setOwner(token) {
+  ownerToken = token || null;
+  $('exitOwner').hidden = !ownerToken;
+  $('app').classList.toggle('owner', !!ownerToken);
+}
+// a voice turn's answer: the passphrase was heard and this page is now the owner's
+function ownerUnlocked(r) {
+  if (r.code !== 0 || !r.data?.owner_token) return false;
+  setOwner(r.data.owner_token);
+  toast('已进入主人模式');
+  return true;
+}
+// the server no longer accepts the token (exit elsewhere, a new passphrase, the link changed)
+function ownerRevoked(r) {
+  if (!ownerToken || r.code !== -403) return false;
+  setOwner(null);
+  toast('主人模式已失效，请重新说出暗号');
+  return true;
+}
+async function exitOwner() {
+  const token = ownerToken;
+  if (!token) return;
+  setOwner(null);
+  await fetch('/api/live/owner/exit', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-link-owner': token },
+    body: JSON.stringify({ sessionid, host: current.id }) }).catch(() => {});
+  toast('已回到主播模式');
+}
+$('exitOwner').onclick = exitOwner;
+
 /* ── conversation ──────────────────────────────────── */
 function hangUp() {
   const old = sessionid;
@@ -447,6 +485,7 @@ function hangUp() {
   sse?.close(); sse = null;
   pc?.close(); pc = null;
   sessionid = null;
+  setOwner(null);   // the server ends the grant with the session
   clearAttached();
   $('video').srcObject = null;
   return release(old);
@@ -721,12 +760,13 @@ async function send(text, frame = camera.snapshot(), active = () => true, files 
     return;
   }
   const r = await (jpeg ? sendWithFrame('/api/live/chat', turn, 'text', text, jpeg)
-    : post('/api/live/chat', turn)).then((x) => x.json()).catch(() => ({ code: -1 }));
+    : fetch('/api/live/chat', { method: 'POST', headers: { 'Content-Type': 'application/json', ...ownerHeaders() }, body: JSON.stringify(turn) }))
+    .then((x) => x.json()).catch(() => ({ code: -1 }));
   if (turn.sessionid !== sessionid) return;
   if (r.code !== 0) {
     finishReply(turn.reply_id, false);
     stopThinking();
-    toast('没有发出去，再试一次吧');
+    if (!ownerRevoked(r)) toast('没有发出去，再试一次吧');
   }
 }
 
@@ -850,7 +890,7 @@ function sendWithFrame(path, { sessionid, host, reply_id, attachments }, name, c
   if (reply_id) query.set('reply_id', reply_id);
   if (attachments?.length) query.set('attachments', attachments.join(','));
   if (jpeg.scene) query.set('scene', jpeg.scene);  // described ahead on the server (camera.js)
-  return fetch(path + '?' + query, { method: 'POST', body });
+  return fetch(path + '?' + query, { method: 'POST', body, headers: ownerHeaders() });
 }
 async function upload(blob, sid, frame) {
   startThinking();
@@ -858,10 +898,13 @@ async function upload(blob, sid, frame) {
   const jpeg = await frame;
   if (sid !== sessionid) return;
   const r = await (jpeg ? sendWithFrame('/api/live/voice', turn, 'audio', blob, jpeg)
-    : fetch('/api/live/voice?' + new URLSearchParams({ reply_id: turn.reply_id, sessionid: sid, host: turn.host }), { method: 'POST', headers: { 'Content-Type': blob.type }, body: blob }))
+    : fetch('/api/live/voice?' + new URLSearchParams({ reply_id: turn.reply_id, sessionid: sid, host: turn.host }),
+      { method: 'POST', headers: { 'Content-Type': blob.type, ...ownerHeaders() }, body: blob }))
     .then((x) => x.json()).catch(() => ({ code: -1 }));
   if (sid !== sessionid) return;  // moved on to another host meanwhile
   stopThinking();
+  // the passphrase is never shown: it starts no turn and the page only learns it was heard
+  if (ownerUnlocked(r) || ownerRevoked(r)) return finishReply(turn.reply_id, false);
   if (r.code !== 0 || !r.data.text) {
     finishReply(turn.reply_id, false);
     return toast(r.code !== 0 ? '语音暂时用不了，打字试试吧' : '没听清，再说一次吧');
@@ -1030,9 +1073,10 @@ async function transcribeAutoVoice(mine, blob) {
   const query = new URLSearchParams({ sessionid, host: current.id, transcribe_only: '1' });
   try {
     const result = await fetch('/api/live/voice?' + query, {
-      method: 'POST', headers: { 'Content-Type': blob.type }, body: blob, signal: controller.signal,
+      method: 'POST', headers: { 'Content-Type': blob.type, ...ownerHeaders() }, body: blob, signal: controller.signal,
     }).then((response) => response.json());
     if (!active() || controller.signal.aborted) return;
+    if (ownerUnlocked(result) || ownerRevoked(result)) return;
     if (result.code !== 0) return toast('语音暂时用不了，打字试试吧');
     const text = result.data?.text?.trim();
     if (text && /[\p{L}\p{N}]/u.test(text)) {

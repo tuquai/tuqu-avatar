@@ -424,19 +424,46 @@ async fn set_role(State(state): State<Arc<AppState>>, Json(params): Json<Value>)
     json_ok(json!({ "role": summary }))
 }
 
-async fn console_live_hosts(State(state): State<Arc<AppState>>) -> Response {
+type Peer = Option<axum::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>;
+
+/// Opened straight from this machine, the LAN or the operator's tailnet (a phone on a VPN back in
+/// counts), not through the public entrance, a proxy or another site: only such a console may see or
+/// change a link's owner passphrase. The rest of the console already trusts the LAN.
+fn lan_console(peer: Peer, headers: &axum::http::HeaderMap) -> bool {
+    use super::local_guard::{tailscale_v4, tailscale_v6};
+    let near = |ip: std::net::Ipv4Addr| ip.is_loopback() || ip.is_private() || tailscale_v4(ip);
+    peer.is_some_and(|axum::Extension(axum::extract::ConnectInfo(addr))| match addr.ip() {
+        std::net::IpAddr::V4(ip) => near(ip),
+        std::net::IpAddr::V6(ip) => {
+            ip.is_loopback() || tailscale_v6(ip) || ip.to_ipv4_mapped().is_some_and(near)
+        }
+    }) && super::local_guard::local_direct(headers)
+        && super::local_guard::not_cross_site(headers)
+}
+
+async fn console_live_hosts(
+    State(state): State<Arc<AppState>>,
+    peer: Peer,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    let lan = lan_console(peer, &headers);
     let cfg = state.config_snapshot();
-    json_ok(json!({
-        "hosts": state.live_hosts.load_hosts(),
+    let mut response = json_ok(json!({
+        "hosts": state.live_hosts.load_hosts().iter().map(|host| host.console_view(lan)).collect::<Vec<_>>(),
+        "can_manage_owner": lan,
         "https_port": cfg.https_port,
-    }))
+    }));
+    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
 }
 
 async fn console_publish_host(
     State(state): State<Arc<AppState>>,
+    peer: Peer,
+    headers: axum::http::HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
-    match state.live_hosts.publish(&body) {
+    match state.live_hosts.publish_from_console(&body, lan_console(peer, &headers)) {
         Ok(host) => json_ok(json!({ "host": host })),
         Err(e) => json_error(e),
     }

@@ -390,6 +390,12 @@ input[type=file]::file-selector-button { background: var(--panel-2); color: var(
         <button class="primary" id="btnPublish">生成个人助理链接</button>
       </div>
       <textarea id="linkIntro" rows="2" maxlength="80" placeholder="链接里显示的一句话介绍" aria-label="链接里显示的介绍"></textarea>
+      <div class="row" style="margin-top:10px">
+        <label><input type="checkbox" id="linkOwnerMode" autocomplete="off" disabled> 主人模式</label>
+        <input type="text" id="linkOwnerCode" aria-label="主人模式暗号（明文）" placeholder="明文暗号，建议用不常说的长句"
+          maxlength="64" autocomplete="off" spellcheck="false" style="flex:1;min-width:190px" disabled>
+      </div>
+      <div class="hint" id="linkOwnerHint">主人模式只能在内网直接打开的控制台里设置（本机、局域网、VPN 连回内网或 Tailscale 都可以），经过公网入口或代理打开时不能改。</div>
       <div class="hint" id="linkHint" style="margin-top:8px">有人用个人助理链接聊天时，请断开这里的连接，否则会抢同一个主播的口型。</div>
       <div class="hint bad link-stale" hidden style="margin-top:8px"></div>
       <div id="linkList" style="margin-top:12px"></div>
@@ -1119,7 +1125,7 @@ $('role').onfocus = loadRoles;
 loadRoles();
 
 /* ── viewer links: publish the host as it is set up here (server/live_routes.py) ── */
-let liveHosts = [], liveHttpsPort = 0;
+let liveHosts = [], liveHttpsPort = 0, canManageOwner = false;
 const linkPost = (path, body) => fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   .then((r) => r.json()).catch((e) => ({ code: -1, msg: e.message }));
 const linkTarget = () => ({ avatar: sessionid ? liveAvatar : $('avatar').value, role: (sessionid && activeRole?.id) || null });
@@ -1131,17 +1137,33 @@ function fillLinkForm() {
   const t = linkTarget(), published = linkOf(t), role = sessionid ? activeRole : null, p = status?.avatar_personas?.[t.avatar];
   $('linkName').value = published?.name ?? role?.name ?? p?.name ?? t.avatar ?? '';
   $('linkIntro').value = published?.intro ?? role?.intro ?? p?.intro ?? '';
+  $('linkOwnerMode').disabled = !canManageOwner;
+  $('linkOwnerMode').checked = canManageOwner && !!published?.owner_mode;
+  $('linkOwnerCode').value = published?.owner_code || '';
+  syncOwnerFields();
   $('btnPublish').textContent = published ? '更新这个链接' : '生成个人助理链接';
   checkLink();
 }
+function syncOwnerFields() {
+  const enabled = canManageOwner && $('linkOwnerMode').checked;
+  $('linkOwnerCode').disabled = !enabled;
+  if (canManageOwner) $('linkOwnerHint').textContent = enabled
+    ? '暗号在本机明文保存。任何人单独说出或播放这句暗号，都能读文件、执行本机命令和联网搜索。'
+    : '默认以主播模式聊天。勾选后设置语音暗号，发布或更新链接后生效。';
+}
+$('linkOwnerMode').onchange = syncOwnerFields;
 // The console's own talk uses its persona and voice at once; a viewer's uses the published link until it is updated
 function checkLink() {
   if (!window.linkChanges || !status || !$('vVoice')) return;  // link_changes.mjs and the voice fields not there yet
   const t = linkTarget();
   const changed = window.linkChanges(linkOf(t), { persona: $('persona').value, tts: { ...voiceCfg(), ...personaFillers() },
     name: $('linkName').value, intro: $('linkIntro').value });
-  const text = changed.length ? `${changed.join('、')}改了，这里的对话已经在用；个人助理链接里还是发布时的样子，`
-    + '到「08 个人助理链接」点「更新这个链接」，对方的下一条消息就会用上（不用重连）。' : '';
+  const published = linkOf(t);
+  if (published && canManageOwner) {
+    if ($('linkOwnerMode').checked !== !!published.owner_mode) changed.push('主人模式');
+    else if (published.owner_mode && $('linkOwnerCode').value.trim() !== published.owner_code) changed.push('暗号');
+  }
+  const text = changed.length ? `${changed.join('、')}有改动。到「08 个人助理链接」点「更新这个链接」后生效，无需重连。` : '';
   for (const el of document.querySelectorAll('.link-stale')) { el.textContent = text; el.hidden = !text; }
   $('btnPublish').classList.toggle('stale', Boolean(text));
 }
@@ -1152,7 +1174,7 @@ function drawLinks() {
     const row = document.createElement('div');
     row.className = 'row'; row.style.marginTop = '8px';
     const name = document.createElement('b');
-    name.textContent = h.name;
+    name.textContent = h.name + (h.owner_mode ? ' · 主人模式' : '');
     const from = document.createElement('span');
     from.className = 'hint'; from.textContent = h.role ? `${h.avatar} · 扮演 ${h.role}` : h.avatar;
     const url = document.createElement('input');
@@ -1184,12 +1206,22 @@ function drawLinks() {
 async function loadLinks() {
   const r = await fetch('/api/console/live_hosts').then((x) => x.json());
   liveHosts = r.data.hosts;
+  canManageOwner = r.data.can_manage_owner === true;
   liveHttpsPort = r.data.https_port;
   drawLinks();
   fillLinkForm();
 }
 $('btnPublish').onclick = async () => {
-  const r = await linkPost('/api/console/live_hosts', { ...linkTarget(), name: $('linkName').value, intro: $('linkIntro').value,
+  const owner = {};
+  if (canManageOwner) {
+    owner.owner_mode = $('linkOwnerMode').checked;
+    owner.owner_code = owner.owner_mode ? $('linkOwnerCode').value.trim() : '';
+    if (owner.owner_mode && !owner.owner_code) {
+      $('linkOwnerCode').focus();
+      return linkHint('请填写主人模式的语音暗号', 'bad');
+    }
+  }
+  const r = await linkPost('/api/console/live_hosts', { ...linkTarget(), ...owner, name: $('linkName').value, intro: $('linkIntro').value,
     system_prompt: $('persona').value, tts: { ...voiceCfg(), ...personaFillers() } });
   if (r.code !== 0) return linkHint(r.msg, 'bad');
   await loadLinks();

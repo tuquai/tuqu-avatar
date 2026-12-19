@@ -26,6 +26,7 @@ use super::{
     workspace,
 };
 
+const LINK_OWNER: &str = "link-owner-";
 const OWNER_PREFIX: &str = "openclaw/owner-";
 
 /// Pi roles that do one job at a time for the app (an AI design, a timeline), not a host's talk.
@@ -94,6 +95,8 @@ pub struct PiHarness {
     seen_auth_gen: AtomicU64,
     ui_handler: Arc<Mutex<Option<ExtensionUiHandler>>>,
     extra_env: Arc<Mutex<BTreeMap<String, String>>>,
+    /// each unlocked link's owner agent → the host (or role) agent whose personality it keeps
+    link_personas: Arc<Mutex<BTreeMap<String, String>>>,
     pool: PiRolePool,
 }
 
@@ -160,12 +163,23 @@ impl PiHarness {
         let runtime = prompts.clone();
         let workspaces = root.join("workspaces");
         let workspaces_for_factory = workspaces.clone();
+        let owner_model =
+            env::var("PI_OWNER_MODEL").unwrap_or_else(|_| "openclaw/owner-console".into());
+        let link_prompt = owner_model
+            .strip_prefix("openclaw/")
+            .filter(|name| {
+                name.starts_with("owner-") && workspace::validate_agent_name(name).is_ok()
+            })
+            .unwrap_or("owner-console")
+            .to_owned();
         let owner_pi_home = env::var_os("PI_HOME").filter(|v| !v.is_empty());
         let auth_for_factory = Arc::clone(&pi_auth);
         let ui_handler: Arc<Mutex<Option<ExtensionUiHandler>>> = Arc::new(Mutex::new(None));
         let ui_for_factory = Arc::clone(&ui_handler);
         let extra_env: Arc<Mutex<BTreeMap<String, String>>> = Arc::new(Mutex::new(BTreeMap::new()));
         let extra_env_for_factory = Arc::clone(&extra_env);
+        let link_personas: Arc<Mutex<BTreeMap<String, String>>> = Arc::default();
+        let personas_for_factory = Arc::clone(&link_personas);
 
         let pool = PiRolePool::new(PiRolePoolConfig::default(), move |agent| {
             if let Some(role) = agent.strip_prefix(TASK_PREFIX) {
@@ -190,38 +204,46 @@ impl PiHarness {
                 prepare_task_prompt(&mut config, &runtime.text("tasks", role, TASK_SYSTEM))?;
                 return Ok(config);
             }
+            // Each unlock has a separate process and no persisted conversation. It keeps the
+            // personality of its link's host (SOUL, IDENTITY) and takes the owner instructions
+            // (AGENTS, USER); the host's own instructions never become the owner's.
+            let link = agent.starts_with(LINK_OWNER);
             let is_owner = agent.starts_with("owner-");
-            if workspace::read(&workspaces_for_factory, agent)?.is_empty() {
-                if is_owner {
-                    let host = agent.replacen("owner-", "host-", 1);
-                    workspace::sync_owner(&workspaces_for_factory, &host, agent)
+            let persona = if link { personas_for_factory.lock().unwrap().get(agent).cloned() } else { None };
+            let source = if link { link_prompt.as_str() } else { agent };
+            if workspace::read(&workspaces_for_factory, source)?.is_empty() {
+                if is_owner || link {
+                    let host = source.replacen("owner-", "host-", 1);
+                    workspace::sync_owner(&workspaces_for_factory, &host, source)
                         .map_err(PiError::Config)?;
                 } else {
                     workspace::ensure_host(&workspaces_for_factory, agent, agent, "", "")
                         .map_err(PiError::Config)?;
                 }
             }
-            let sources = workspace::read(&workspaces_for_factory, agent)?;
-            let files = runtime.files(agent, sources);
-            let dir = pi_workspace::build_from_files(agent, &root, &files)?;
+            let sources = workspace::read(&workspaces_for_factory, source)?;
+            let mut files = runtime.files(source, sources);
+            if let Some(persona) = &persona {
+                let host = runtime.files(persona, workspace::read(&workspaces_for_factory, persona)?);
+                for key in pi_workspace::SYSTEM_FILES {
+                    match host.get(key) {
+                        Some(text) => files.insert(key.to_owned(), text.clone()),
+                        None => files.remove(key),
+                    };
+                }
+            }
+            // one folder per host: unlocks of different links run side by side
+            let folder = match &persona {
+                Some(persona) => format!("{LINK_OWNER}{persona}"),
+                None if link => "link-owner".to_owned(),
+                None => agent.to_owned(),
+            };
+            let dir = pi_workspace::build_from_files(&folder, &root, &files)?;
             let mut config = PiRoleConfig::new(agent, dir);
             if is_owner {
                 if let Some(home) = &owner_pi_home {
                     config.pi_home = Some(home.into());
                 }
-                config.system_prompt_mode = if runtime.text("owner", "mode", "append") == "replace"
-                {
-                    SystemPromptMode::Replace
-                } else {
-                    SystemPromptMode::Append
-                };
-                config.tools = Some(
-                    pi_extensions::OWNER_TOOLS
-                        .into_iter()
-                        .map(str::to_owned)
-                        .collect(),
-                );
-                config.extensions = pi_extensions::default_extensions();
             } else {
                 let pi_cfg = settings.pi(None);
                 auth_for_factory
@@ -255,6 +277,28 @@ impl PiHarness {
                         .map_err(PiError::Config)?;
                 }
             }
+            if is_owner || link {
+                config.system_prompt_mode = if runtime.text("owner", "mode", "append") == "replace"
+                {
+                    SystemPromptMode::Replace
+                } else {
+                    SystemPromptMode::Append
+                };
+                config.tools = Some(
+                    pi_extensions::OWNER_TOOLS
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect(),
+                );
+                config.extensions = pi_extensions::default_extensions();
+            }
+            if link {
+                config.no_session = true;
+                config.extra_env.insert(
+                    "PI_ALLOWED_TOOLS".into(),
+                    pi_extensions::OWNER_TOOLS.join(","),
+                );
+            }
             Ok(config)
         });
 
@@ -262,7 +306,7 @@ impl PiHarness {
         let mut harness = Self::new(
             env::var("PI_HARNESS").as_deref() == Ok("1"),
             env::var("PI_HARNESS_STRICT").as_deref() == Ok("1"),
-            env::var("PI_OWNER_MODEL").unwrap_or_else(|_| "openclaw/owner-console".into()),
+            owner_model,
             env::var("PI_OWNER_TOKEN")
                 .ok()
                 .filter(|raw| !raw.trim().is_empty())
@@ -275,6 +319,7 @@ impl PiHarness {
         harness.seen_auth_gen.store(initial_gen, Ordering::Release);
         harness.ui_handler = ui_handler;
         harness.extra_env = extra_env;
+        harness.link_personas = link_personas;
         Ok(harness)
     }
 
@@ -299,6 +344,7 @@ impl PiHarness {
             seen_auth_gen: AtomicU64::new(0),
             ui_handler: Arc::new(Mutex::new(None)),
             extra_env: Arc::new(Mutex::new(BTreeMap::new())),
+            link_personas: Arc::default(),
             pool,
         }
     }
@@ -343,6 +389,13 @@ impl PiHarness {
         group: &str,
         keys: impl Iterator<Item = &'a String>,
     ) {
+        if group == "owner" || group == self.owner_agent() {
+            for name in self.pool.known_agents().await {
+                if name.starts_with(LINK_OWNER) {
+                    self.pool.remove(&name).await;
+                }
+            }
+        }
         match group {
             "tasks" => {
                 for role in keys {
@@ -364,6 +417,20 @@ impl PiHarness {
                 self.pool.remove(group).await;
             }
         }
+    }
+
+    /// An unlocked link's owner agent speaks with the personality of `persona`, its link's host
+    /// (or role) agent. Called before the agent's first turn starts its process.
+    pub(crate) fn start_link_owner(&self, agent: &str, persona: String) {
+        self.link_personas.lock().unwrap().insert(agent.to_owned(), persona);
+    }
+
+    pub(crate) fn end_link_owner(self: &Arc<Self>, agent: String) {
+        self.link_personas.lock().unwrap().remove(&agent);
+        let harness = self.clone();
+        tokio::spawn(async move {
+            harness.pool.remove(&agent).await;
+        });
     }
 
     pub async fn stop_all(&self) {
@@ -555,10 +622,17 @@ impl PiHarness {
             }));
         }
         self.restart_on_new_login().await;
-        if let Some(ws) = &self.workspaces_dir {
+        let link_owner = agent.starts_with(LINK_OWNER);
+        // a link owner keeps its host's personality: that host may not have spoken through Pi yet
+        let persona = if link_owner {
+            self.link_personas.lock().unwrap().get(agent).cloned()
+        } else {
+            Some(agent.to_owned())
+        };
+        if let (Some(ws), Some(persona)) = (&self.workspaces_dir, persona) {
             if let Err(err) = workspace::ensure_host(
                 ws,
-                agent,
+                &persona,
                 profile.name,
                 profile.intro,
                 profile.system_prompt,
@@ -592,12 +666,12 @@ impl PiHarness {
         tracing::warn!(
             agent,
             mode = "pi",
-            strict = self.strict,
-            fallback = !self.strict,
+            strict = self.strict || link_owner,
+            fallback = !self.strict && !link_owner,
             %reason,
             "host Pi turn failed"
         );
-        if self.strict {
+        if self.strict || link_owner {
             return Err(NotRunning(reason));
         }
         Ok(HostPiOutcome::Fallback(PiFallback {

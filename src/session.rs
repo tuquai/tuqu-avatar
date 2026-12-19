@@ -239,6 +239,15 @@ impl ChatLog {
     }
 }
 
+/// An unlocked page gets a random bearer token. The Pi process name is separate
+/// because it can appear in diagnostics. Session IDs are not credentials.
+pub(crate) struct LinkGrant {
+    pub host: String,
+    pub revision: String,
+    pub token: String,
+    pub agent: String,
+}
+
 pub struct AvatarSession {
     pub opt: SessionOpt,
     pub speaking: Mutex<bool>,
@@ -248,6 +257,7 @@ pub struct AvatarSession {
     pub custom_state: Mutex<Value>,
     pub role: Mutex<Option<RoleRecord>>,
     pub host_id: Mutex<Option<String>>,
+    pub(crate) link_grant: Mutex<Option<LinkGrant>>,
     pub read_director_seq: Mutex<u64>,
     pub live_turn: tokio::sync::Mutex<()>,
     pub active_read_id: Mutex<Option<String>>,
@@ -293,6 +303,7 @@ impl AvatarSession {
             custom_state: Mutex::new(Value::Null),
             role: Mutex::new(None),
             host_id: Mutex::new(None),
+            link_grant: Mutex::new(None),
             read_director_seq: Mutex::new(0),
             live_turn: tokio::sync::Mutex::new(()),
             active_read_id: Mutex::new(None),
