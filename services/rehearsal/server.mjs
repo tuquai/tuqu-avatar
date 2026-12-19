@@ -7,7 +7,7 @@ import { networkInterfaces } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
 import { Room, GIFTS, parse, selectSource } from './room.mjs';
-import { PUBLIC_PORT, viewerName, clientKey, sameOrigin } from './public.mjs';
+import { PUBLIC_PORT, viewerName, withSlash, clientKey, sameOrigin } from './public.mjs';
 
 process.chdir(fileURLToPath(new URL('.', import.meta.url)));
 process.umask(0o077);
@@ -159,6 +159,11 @@ async function handle(req,res,isPublic=false) {
     res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
   }
   const url = new URL(req.url, origin);
+  const slashed = withSlash(url.pathname, isPublic ? [viewer] : [viewer, setup]);
+  if (slashed) {
+    res.writeHead(301, {'Location':slashed + url.search, 'Cache-Control':'no-store', 'Referrer-Policy':'no-referrer'});
+    return res.end();
+  }
   if (isPublic && viewerName(url.pathname, viewer) === null) return reply(404,'请使用直播间链接','text/plain; charset=utf-8');
   if (url.pathname === '/health') return reply(ready ? 200 : 503,{ready,live,realtime,paired:!!source});
   const owner = !isPublic && url.pathname.startsWith(setup);

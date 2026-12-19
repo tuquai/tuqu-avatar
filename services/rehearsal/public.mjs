@@ -10,6 +10,14 @@ export function viewerName(pathname, viewer) {
 }
 
 /**
+ * Where a link that lost its trailing slash belongs: chat apps and hand copying often drop it, and
+ * without it the page's relative addresses miss the room. Null when it is not such a link.
+ */
+export function withSlash(pathname, prefixes) {
+  return prefixes.find(p => pathname + '/' === p) ?? null;
+}
+
+/**
  * Whom a viewer is counted as for the rate limit. Behind the tunnel every request comes from
  * cloudflared on this machine; Cloudflare puts the viewer's address in CF-Connecting-IP. Only the
  * public entrance trusts it: on the LAN anyone could write that header.

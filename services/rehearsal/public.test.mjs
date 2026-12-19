@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { viewerName, clientKey, sameOrigin } from './public.mjs';
+import { viewerName, withSlash, clientKey, sameOrigin } from './public.mjs';
 import { Room } from './room.mjs';
 
 const viewer = '/r/room123/';
@@ -44,4 +44,13 @@ test('many viewers each wait their own turn, and old entries do not pile up', ()
   for (let i = 0; i < 5000; i++) room.rates.set('old' + i, Date.now() - 1);
   room.add(comment, '203.0.113.3');
   assert.ok(room.rates.size < 100, 'expired rate entries are dropped');
+});
+
+test('a room link that lost its trailing slash is sent to the room, nothing else is', () => {
+  assert.equal(withSlash('/r/room123', [viewer]), viewer);
+  assert.equal(withSlash('/setup/secret456', [viewer, setup]), setup);
+  assert.equal(withSlash('/setup/secret456', [viewer]), null, 'the public entrance never points at the owner page');
+  assert.equal(withSlash('/r/room12', [viewer]), null);
+  assert.equal(withSlash('/', [viewer]), null);
+  assert.equal(withSlash('/r/room123/', [viewer]), null);
 });
