@@ -33,7 +33,10 @@ const config = {
   webrtcIPsFromInterfaces:false,webrtcAdditionalHosts:[addr],
   rtmpAddress:addr + ':1935', api:true, apiAddress:privateAddress + ':18252',
   hlsAddress:privateAddress + ':18251', hlsAlwaysRemux:true, hlsVariant:'fmp4',
-  hlsSegmentDuration:'1s', hlsSegmentCount:7,
+  // Segments kept per stream. A viewer whose network stalls resumes with the next segment it knew
+  // of: with 1-second segments, 7 left 7 seconds before that segment was gone (404) and the player
+  // had to start over. 24 covers a long stall; about 100 MB of memory for both streams.
+  hlsSegmentDuration:'1s', hlsSegmentCount:24,
   authInternalUsers:[
     {user:'any',ips:[network.cidr],permissions:[{action:'publish',path:stream}]},
     {user:'any',ips:[addr],permissions:[{action:'read',path:stream}]},

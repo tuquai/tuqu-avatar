@@ -62,6 +62,8 @@ function frameCount() {
 }
 let rtc, failTimer, mode = '', fast = false, sequence = 0;
 let lastFrame = 0, lastTime = -1, audioWanted = false, stalls = 0;
+// shown: a frame moved since this start. nudged: a stall is being ridden out. blocked: the browser wants a tap.
+let shown = false, nudged = false, blocked = false;
 
 function offsetText(ms) {
   return ms === 0 ? '原始同步' : (ms > 0 ? '声音延后 ' : '画面延后 ') + Math.abs(ms) + ' 毫秒';
@@ -101,7 +103,8 @@ function stop() {
   video.removeAttribute('src');
   video.load();
   $('unmute').hidden = true;
-  $('recover').hidden = !online;
+  // public viewers have only one way to play: nothing to go back to
+  $('recover').hidden = !online || compatOnly;
   mode = '';
   label();
 }
@@ -117,7 +120,7 @@ function play() {
 }
 function reconnect() {
   if (!online) return;
-  waiting('正在重新连接','请确认 OBS 使用 H.264 和 AAC');
+  waiting('正在重新连接', compatOnly ? '直播画面马上回来' : '请确认 OBS 使用 H.264 和 AAC');
   clearTimeout(retry);
   retry = setTimeout(start, 2200);
 }
@@ -160,8 +163,10 @@ async function connectRealtime() {
 function start() {
   stop();
   if (!online) return;
-  waiting('正在接收画面','等待关键帧');
+  // public viewers cannot act on encoder words; the LAN page is where the owner checks OBS
+  waiting('正在接收画面', compatOnly ? '通常几秒内开始播放' : '等待关键帧');
   lastFrame = Date.now();
+  shown = nudged = blocked = false;
   if (preferCompatible || !window.RTCPeerConnection) return compatible();
   if (!fast) {
     failTimer = setTimeout(compatible,7500);
@@ -182,9 +187,9 @@ function compatible() {
   if (video.canPlayType('application/vnd.apple.mpegurl')) {
     video.src = src;
   } else if (window.Hls?.isSupported()) {
-    // Counts of segments. The public entrance gets 1-second segments over the internet: keep 2 s of
+    // Counts of segments. The public entrance gets 1-second segments over the internet: keep 3 s of
     // buffer so a slow segment does not stall. The LAN reference plays OBS's own, longer segments.
-    player = new Hls({liveSyncDurationCount:compatOnly ? 2 : 1.25,liveMaxLatencyDurationCount:compatOnly ? 5 : 2.5,
+    player = new Hls({liveSyncDurationCount:compatOnly ? 3 : 1.25,liveMaxLatencyDurationCount:compatOnly ? 8 : 2.5,
       maxLiveSyncPlaybackRate:1.1,maxBufferLength:6});
     player.on(Hls.Events.ERROR, (_, data) => { if (data.fatal) reconnect(); });
     player.loadSource(src);
@@ -203,7 +208,7 @@ video.onplaying = () => {
     label();
   }
   $('empty').hidden = true;
-  $('recover').hidden = false;
+  $('recover').hidden = compatOnly;
   $('unmute').textContent = video.muted ? '开启声音' : '静音';
 };
 video.onended = reconnect;
@@ -217,10 +222,30 @@ setInterval(()=>{
   if (!online || document.hidden) return;
   // The audio clock keeps advancing on some phones after video decoding stalls.
   const progress = frameCount();
+  const still = Date.now()-lastFrame;
   if (progress !== lastTime) {
+    if (lastTime !== -1) shown = true;
     lastTime = progress;
     lastFrame = Date.now();
-  } else if (Date.now()-lastFrame > (mode === 'rtc' ? 4500 : 10500)) {
+    // the picture moves again, even if the browser never reported waiting and playing
+    if (shown && (nudged || blocked)) $('empty').hidden = true;
+    if (shown) nudged = blocked = false;
+  } else if (mode && video.paused) {
+    // Nothing pauses the video but a browser that only plays after a tap (WeChat, some phones).
+    // Starting over cannot help: ask for the tap, which any touch on the page gives (below).
+    if (!blocked && still > 2500) {
+      blocked = true;
+      waiting('点一下开始观看','轻触屏幕任意位置');
+    }
+  } else if (mode === 'hls' && shown && still > 4500 && !nudged) {
+    // A slow network ran the buffer dry. Starting over would throw away what is already loading
+    // and show the viewer an empty screen: jump to the newest picture and let the player catch up.
+    nudged = true;
+    waiting('网络较慢','正在缓冲，马上恢复');
+    if (video.seekable.length) video.currentTime = Math.max(video.currentTime, video.seekable.end(video.seekable.length-1) - 1);
+    play();
+  } else if (still > (mode === 'rtc' ? 4500 : mode === 'hls' ? (shown ? 15000 : 8000) : 10500)) {
+    // never got a picture since this start, or a stall did not clear: start over by itself
     if (mode === 'rtc' && ++stalls > 1) compatible();
     else start();
   }
@@ -229,6 +254,12 @@ setInterval(()=>{
     if (edge - video.currentTime > 7) video.currentTime = edge - 2;
   }
 },1500);
+// any touch counts as the tap a browser may want before it plays (see blocked above)
+addEventListener('pointerdown', () => {
+  if (!online || !mode || !video.paused) return;
+  lastFrame = Date.now();  // give the picture its time from this tap, not from the page load
+  play();
+});
 $('recover').onclick = () => { preferCompatible = compatOnly; stalls = 0; start(); };
 $('compat').onclick = () => {
   preferCompatible = mode !== 'hls';
