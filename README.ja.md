@@ -4,7 +4,7 @@
 
 自分のパソコンでデジタルヒューマンの配信者を動かします。テキストを入力すると、配信者が口の動きを合わせて読み上げます。トーク動画の録画、大規模言語モデルにつないだ質疑応答、OBS のブラウザソースとしてのライブ配信にも使えます。[tuqu.ai](https://tuqu.ai/avatar/studio) で生成した配信者は、チャット中に自撮りをしたり、絵を描いたり、視聴者の写真を加工したり、視聴者と一緒に記念写真を撮ったりもできます。
 
-[製品紹介](https://tuqu.ai/avatar) · [配信者ジェネレーター](https://tuqu.ai/avatar/studio) · [tuqu.ai に登録](https://tuqu.ai/login?mode=register) · [素材パッケージ仕様](docs/avatar-package.md) · [OBS 配信ガイド](docs/live.md) · [WeChat グループ](#wechat-グループ)
+[製品紹介](https://tuqu.ai/avatar) · [配信者ジェネレーター](https://tuqu.ai/avatar/studio) · [tuqu.ai に登録](https://tuqu.ai/login?mode=register) · [素材パッケージ仕様](docs/avatar-package.md) · [OBS 配信ガイド](docs/live.md) · [X (@tuqu_AI)](https://x.com/tuqu_AI) · [Discord](https://discord.gg/jWS9rtNen) · [WeChat グループ](#コミュニティ)
 
 > アプリの画面は中国語のみで、`docs/` 以下のガイドも中国語です。この README では、ボタンやメニューの名前を画面どおりの中国語で書き、括弧内に日本語訳を添えています。
 
@@ -184,9 +184,9 @@ node --test tests/web/live-events.test.cjs
 scripts/web-tests.sh
 ```
 
-## WeChat グループ
+## コミュニティ
 
-使い方で困ったときや配信の経験を共有したいときは、WeChat でコードを読み取ってディスカッショングループに参加してください。
+使い方で困ったときや配信の経験を共有したいときは、[Discord サーバー](https://discord.gg/jWS9rtNen)に参加するか、WeChat でコードを読み取ってディスカッショングループに参加してください。新しいリリースや機能の更新は X の [@tuqu_AI](https://x.com/tuqu_AI) でお知らせします。
 
 <img src="https://github.com/user-attachments/assets/59c2232e-bf8b-4120-9db2-e7ef648b2c7f" alt="Tuqu Avatar WeChat ディスカッショングループの QR コード" width="240">
 

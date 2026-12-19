@@ -4,7 +4,7 @@
 
 Run a digital human host on your own machine: type a line of text and watch the host read it aloud with matching lip movement. You can also record talking-head videos, connect a large language model to answer questions, or use the host as an OBS browser source for live streaming. Hosts generated on [tuqu.ai](https://tuqu.ai/avatar/studio) can also take selfies, draw pictures, edit viewers' photos and pose for group photos with viewers while chatting.
 
-[Product page](https://tuqu.ai/avatar) · [Host studio](https://tuqu.ai/avatar/studio) · [Sign up for tuqu.ai](https://tuqu.ai/login?mode=register) · [Avatar package spec](docs/avatar-package.md) · [OBS live guide](docs/live.md) · [WeChat group](#wechat-group)
+[Product page](https://tuqu.ai/avatar) · [Host studio](https://tuqu.ai/avatar/studio) · [Sign up for tuqu.ai](https://tuqu.ai/login?mode=register) · [Avatar package spec](docs/avatar-package.md) · [OBS live guide](docs/live.md) · [X (@tuqu_AI)](https://x.com/tuqu_AI) · [Discord](https://discord.gg/jWS9rtNen) · [WeChat group](#community)
 
 > The app's interface is in Chinese only, and the linked guides under `docs/` are in Chinese. Button and menu names in this README are given in Chinese as they appear on screen, followed by an English translation.
 
@@ -184,9 +184,9 @@ node --test tests/web/live-events.test.cjs
 scripts/web-tests.sh
 ```
 
-## WeChat group
+## Community
 
-If you run into problems or want to share live streaming experience, scan the code with WeChat to join the discussion group.
+If you run into problems or want to share live streaming experience, join our [Discord server](https://discord.gg/jWS9rtNen), or scan the code with WeChat to join the discussion group. Follow [@tuqu_AI](https://x.com/tuqu_AI) on X for new releases and feature updates.
 
 <img src="https://github.com/user-attachments/assets/59c2232e-bf8b-4120-9db2-e7ef648b2c7f" alt="QR code for the Tuqu Avatar WeChat discussion group" width="240">
 
