@@ -229,25 +229,37 @@ pub fn ensure_session_action_queue(state: &AppState, session: &AvatarSession) ->
     true
 }
 
+fn speech_rules(
+    state: &AppState,
+    session: &AvatarSession,
+    pi: bool,
+    spontaneous: bool,
+    moods: &MoodTags,
+    actions: &ActionTags,
+) -> String {
+    let template = |field: &str, default: &str| {
+        if pi { state.pi_harness.prompts.text("format", field, default) } else { default.to_owned() }
+    };
+    let mut rules = vec![template("speech", directions::PROMPT)];
+    if !moods.is_empty() {
+        rules.push(moods.prompt_with(&template("mood", super::action_tags::MOOD_PROMPT)));
+    }
+    if !actions.is_empty() {
+        rules.push(actions.prompt_with(&template("action", super::action_tags::ACTION_PROMPT)));
+    }
+    if !spontaneous {
+        rules.push(effects::host_prompt_with(&effects::host_effects(state, session),
+            &template("effect", effects::EFFECT_PROMPT)));
+    }
+    rules.retain(|rule| !rule.is_empty());
+    rules.join("\n")
+}
+
 /// Format rules for live comment replies (moods, actions, motion effects, no stage directions).
 pub fn live_format_rules(state: &AppState, session: &AvatarSession) -> String {
-    let mut format_rules = String::from(directions::PROMPT);
-    let mood_tags = session_moods(state, session);
-    if !mood_tags.is_empty() {
-        format_rules.push('\n');
-        format_rules.push_str(&mood_tags.prompt());
-    }
-    let action_tags = session_action_tags(state, session);
-    if !action_tags.is_empty() {
-        format_rules.push('\n');
-        format_rules.push_str(&action_tags.prompt());
-    }
-    let effects_prompt = effects::host_prompt(&effects::host_effects(state, session));
-    if !effects_prompt.is_empty() {
-        format_rules.push('\n');
-        format_rules.push_str(&effects_prompt);
-    }
-    format_rules
+    let pi = state.settings.host_mode(None) == HostMode::Pi;
+    speech_rules(state, session, pi, false,
+        &session_moods(state, session), &session_action_tags(state, session))
 }
 
 fn unplayable_catalog_tags(state: &AppState) -> Option<regex::Regex> {
@@ -741,37 +753,31 @@ pub async fn run_llm_turn(
     // how to write the reply (no stage directions, the mood, action and photo tags): after the
     // persona in the API system prompt; a Pi host keeps its persona in its workspace and gets these
     // in the turn
-    let mut format_rules = String::from(directions::PROMPT);
     let mood_tags = session_moods(&state, &session);
-    if !mood_tags.is_empty() {
-        format_rules.push('\n');
-        format_rules.push_str(&mood_tags.prompt());
-    }
     let action_tags = session_action_tags(&state, &session);
-    if !action_tags.is_empty() {
-        format_rules.push('\n');
-        format_rules.push_str(&action_tags.prompt());
-    }
-    let effects_prompt = if opts.spontaneous {
-        String::new()
-    } else {
-        effects::host_prompt(&effects::host_effects(&state, &session))
-    };
-    if !effects_prompt.is_empty() {
-        format_rules.push('\n');
-        format_rules.push_str(&effects_prompt);
-    }
+    let mut format_rules = speech_rules(&state, &session, pi_active, opts.spontaneous, &mood_tags, &action_tags);
     if opts.allow_photos && !is_immersed
         && crate::services::tuqu::chat_photo_enabled(&state.settings)
         && state.photo_desk.can_generate(&session.opt.avatar_id) {
-        format_rules.push_str(&state.photo_desk.chat_prompt());
+        if pi_active {
+            let prompts = &state.pi_harness.prompts;
+            let photo = prompts.text("format", "photo", super::tuqu::PHOTO_PROMPT);
+            let edit = prompts.text("format", "edit", super::tuqu::EDIT_PROMPT);
+            format_rules.push_str(&format!("\n{photo}\n{edit}{}", state.photo_desk.effect_menu()));
+        } else {
+            format_rules.push_str(&state.photo_desk.chat_prompt());
+        }
     }
     let mut sys_prompt = format!("{base_sys_prompt}\n{format_rules}");
 
     // 4. Enrich user message with pre-described camera scene or live vision_look if provided
     let mut final_user_msg = user_message.clone();
     if filler.is_some() && env::var("LLM_NATURAL_SPEECH").as_deref() != Ok("0") {
-        final_user_msg.push_str(filler::AFTER_FILLER_NOTE);
+        if pi_active {
+            final_user_msg.push_str(&state.pi_harness.prompts.text("format", "filler", filler::AFTER_FILLER_NOTE));
+        } else {
+            final_user_msg.push_str(filler::AFTER_FILLER_NOTE);
+        }
     }
     if let Some(ref scene_id) = opts.camera_scene {
         if let Some(desc) = state.scene_cache.get(&session.opt.sessionid, scene_id) {
@@ -1337,7 +1343,7 @@ async fn stream_round_host_pi(
     result
 }
 
-fn sanitize_agent_segment(raw: &str) -> String {
+pub(crate) fn sanitize_agent_segment(raw: &str) -> String {
     let mut out = String::new();
     for ch in raw.trim().chars() {
         if ch == '/' || ch == '\\' || ch == '\0' || ch.is_control() {

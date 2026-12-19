@@ -21,7 +21,9 @@ use super::{
         AskResult, ExtensionUiHandler, PiError, PiImage, PiRoleConfig, PiRolePool,
         PiRolePoolConfig, SystemPromptMode,
     },
-    pi_extensions, pi_workspace, workspace,
+    pi_extensions, pi_workspace,
+    prompts::Prompts,
+    workspace,
 };
 
 const OWNER_PREFIX: &str = "openclaw/owner-";
@@ -30,7 +32,7 @@ const OWNER_PREFIX: &str = "openclaw/owner-";
 pub const TASK_PREFIX: &str = "task-";
 
 /// A task role's whole system prompt: pi's own is a coding assistant's.
-const TASK_SYSTEM: &str = "你按用户消息里的要求完成一件事。只输出要求的内容：要求输出 JSON 就只输出 JSON，不寒暄，不解释，不提问。";
+pub(crate) const TASK_SYSTEM: &str = "你按用户消息里的要求完成一件事。只输出要求的内容：要求输出 JSON 就只输出 JSON，不寒暄，不解释，不提问。";
 
 /// The Pi role that does the jobs of settings role `role` ("persona", "read", ...).
 /// Hands Pi the provider's API key from settings (or its environment variable), so a key typed
@@ -57,10 +59,14 @@ pub const SEARCH_TASK_ROLE: &str = "search";
 /// files, and no saved session (each task starts afresh: [`PiRolePool::ask_task`]). The search
 /// role is the one exception: it may search the web.
 pub fn prepare_task_role(config: &mut PiRoleConfig) -> Result<(), PiError> {
+    prepare_task_prompt(config, TASK_SYSTEM)
+}
+
+fn prepare_task_prompt(config: &mut PiRoleConfig, system: &str) -> Result<(), PiError> {
     let failed = |e: std::io::Error| PiError::Config(format!("task role {}: {e}", config.name));
     fs::create_dir_all(&config.role_dir).map_err(failed)?;
     let prompt = config.role_dir.join("SYSTEM.md");
-    fs::write(&prompt, TASK_SYSTEM).map_err(failed)?;
+    workspace::write_if_changed(&prompt, system).map_err(failed)?;
     config.system_prompt_path = Some(prompt);
     config.system_prompt_mode = SystemPromptMode::Replace;
     if config.name == task_agent(SEARCH_TASK_ROLE) {
@@ -78,6 +84,7 @@ pub fn prepare_task_role(config: &mut PiRoleConfig) -> Result<(), PiError> {
 const OWNER_TOKEN_HEADER: &str = "x-pi-owner-token";
 
 pub struct PiHarness {
+    pub prompts: Arc<Prompts>,
     enabled: bool,
     strict: bool,
     owner_model: String,
@@ -139,7 +146,18 @@ impl PiHarness {
         settings: Arc<SettingsStore>,
         pi_auth: Arc<PiAuthManager>,
     ) -> Self {
+        Self::try_from_env_with_settings_and_auth(repo_root, settings, pi_auth)
+            .expect("读取 data/pi/prompts.json")
+    }
+
+    pub(crate) fn try_from_env_with_settings_and_auth(
+        repo_root: &Path,
+        settings: Arc<SettingsStore>,
+        pi_auth: Arc<PiAuthManager>,
+    ) -> Result<Self, String> {
         let root = repo_root.join("data/pi");
+        let prompts = Arc::new(Prompts::load(&root)?);
+        let runtime = prompts.clone();
         let workspaces = root.join("workspaces");
         let workspaces_for_factory = workspaces.clone();
         let owner_pi_home = env::var_os("PI_HOME").filter(|v| !v.is_empty());
@@ -150,7 +168,7 @@ impl PiHarness {
         let extra_env_for_factory = Arc::clone(&extra_env);
 
         let pool = PiRolePool::new(PiRolePoolConfig::default(), move |agent| {
-            if agent.starts_with(TASK_PREFIX) {
+            if let Some(role) = agent.strip_prefix(TASK_PREFIX) {
                 let pi_cfg = settings.pi(None);
                 auth_for_factory
                     .ensure_provider_ready(&pi_cfg.provider)
@@ -169,7 +187,7 @@ impl PiHarness {
                     pi_auth::sync_deepseek_models_override(auth_for_factory.agent_dir(), &settings)
                         .map_err(PiError::Config)?;
                 }
-                prepare_task_role(&mut config)?;
+                prepare_task_prompt(&mut config, &runtime.text("tasks", role, TASK_SYSTEM))?;
                 return Ok(config);
             }
             let is_owner = agent.starts_with("owner-");
@@ -183,13 +201,20 @@ impl PiHarness {
                         .map_err(PiError::Config)?;
                 }
             }
-            let dir = pi_workspace::build(&workspaces_for_factory, agent, &root)?;
+            let sources = workspace::read(&workspaces_for_factory, agent)?;
+            let files = runtime.files(agent, sources);
+            let dir = pi_workspace::build_from_files(agent, &root, &files)?;
             let mut config = PiRoleConfig::new(agent, dir);
             if is_owner {
                 if let Some(home) = &owner_pi_home {
                     config.pi_home = Some(home.into());
                 }
-                config.system_prompt_mode = SystemPromptMode::Append;
+                config.system_prompt_mode = if runtime.text("owner", "mode", "append") == "replace"
+                {
+                    SystemPromptMode::Replace
+                } else {
+                    SystemPromptMode::Append
+                };
                 config.tools = Some(
                     pi_extensions::OWNER_TOOLS
                         .into_iter()
@@ -245,11 +270,12 @@ impl PiHarness {
             pool,
         )
         .with_workspaces_dir(workspaces);
+        harness.prompts = prompts;
         harness.pi_auth = Some(pi_auth);
         harness.seen_auth_gen.store(initial_gen, Ordering::Release);
         harness.ui_handler = ui_handler;
         harness.extra_env = extra_env;
-        harness
+        Ok(harness)
     }
 
     pub fn new(
@@ -267,6 +293,7 @@ impl PiHarness {
             strict,
             owner_model,
             owner_token,
+            prompts: Arc::new(Prompts::default()),
             workspaces_dir: None,
             pi_auth: None,
             seen_auth_gen: AtomicU64::new(0),
@@ -300,6 +327,43 @@ impl PiHarness {
 
     pub fn strict(&self) -> bool {
         self.strict
+    }
+
+    pub(crate) fn owner_agent(&self) -> &str {
+        self.owner_model
+            .strip_prefix("openclaw/")
+            .filter(|name| {
+                name.starts_with("owner-") && workspace::validate_agent_name(name).is_ok()
+            })
+            .unwrap_or("owner-console")
+    }
+
+    pub(crate) async fn reload_prompts<'a>(
+        &self,
+        group: &str,
+        keys: impl Iterator<Item = &'a String>,
+    ) {
+        match group {
+            "tasks" => {
+                for role in keys {
+                    self.pool.remove(&task_agent(role)).await;
+                }
+            }
+            "hosts" => {
+                for name in self.pool.known_agents().await {
+                    if name.starts_with("host-") || name.starts_with("role-") {
+                        self.pool.remove(&name).await;
+                    }
+                }
+            }
+            "owner" => {
+                self.pool.remove(self.owner_agent()).await;
+            }
+            "live" | "format" => {}
+            _ => {
+                self.pool.remove(group).await;
+            }
+        }
     }
 
     pub async fn stop_all(&self) {

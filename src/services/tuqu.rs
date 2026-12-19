@@ -18,6 +18,7 @@ pub const MAX_DESC: usize = 200;
 pub const WORK_KEEP: usize = 6;
 pub const WORK_DEFAULT_ASK: &str = "通读材料，整理出要点和关键信息";
 pub const WORK_NO_WORDS: &str = "（观众只发来了附件，没有说话）";
+pub(crate) const REWRITE_SYSTEM: &str = "按观众要求改写图片提示词，保留人物、构图及画质约束，保持原文语言，只输出新提示词。";
 pub const WORK_SYSTEM: &str = "你是一位认真细致的助理，替直播间的观众处理他们发来的文件和图片。按观众的要求把事情做完，结果要完整、准确、能直接拿去用：\n\
 - 只依据材料，不编造；材料里没有的，直接说没有。数字、日期、人名、金额照原样写。\n\
 - 用中文写（观众要别的语言时除外），用 Markdown 排版：小标题、列表、表格。\n\
@@ -540,7 +541,7 @@ async fn apply_effect(
             let step = effect_step(client, &effect.id, &effect.version, &selected.params, &effect.input, &picture).await?;
             let (prompt, images, model) = (&step.prompt, step.images, step.model);
             let messages = [
-                json!({"role":"system","content":"按观众要求改写图片提示词，保留人物、构图及画质约束，保持原文语言，只输出新提示词。"}),
+                json!({"role":"system","content":llm.instruction("format", "rewrite", REWRITE_SYSTEM)}),
                 json!({"role":"user","content":format!("观众要求：{}\n\n原提示词：{prompt}", selected.wishes.join("；"))}),
             ];
             let ask = Ask {
@@ -967,7 +968,7 @@ impl WorkDesk {
                 }
             }
             let messages = vec![
-                json!({ "role": "system", "content": WORK_SYSTEM }),
+                json!({ "role": "system", "content": llm.instruction("format", "work", WORK_SYSTEM) }),
                 json!({ "role": "user", "content": prompt }),
             ];
             let ask = Ask {

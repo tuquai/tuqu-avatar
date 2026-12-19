@@ -149,6 +149,15 @@ pub struct Llm {
 }
 
 impl Llm {
+    /// Extra instructions used alongside Pi's SYSTEM.md when Pi takes over.
+    pub(crate) fn instruction(&self, group: &str, field: &str, default: &str) -> String {
+        if self.settings.host_mode(None) == HostMode::Pi {
+            self.pi.prompts.text(group, field, default)
+        } else {
+            default.to_owned()
+        }
+    }
+
     /// The ways `job` could go as set up now: Pi only when it takes over.
     pub fn ways(&self, job: Job) -> Vec<Way> {
         let settings = self.settings.load();

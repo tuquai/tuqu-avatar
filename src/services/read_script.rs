@@ -116,13 +116,21 @@ pub fn cues(script: &str, moods: &MoodTags, actions: &ActionTags) -> Vec<Cue> {
         .collect()
 }
 
+pub(crate) const DIRECTOR: &str = "你是直播数字人的朗读编排。用户发来的是主播要照着念的稿子。\n\
+规则：稿子的每一个字、每一个标点都必须原样保留，顺序不变，不增、不删、不改、不换说法；你只能在稿子里插入标签。\n\
+{标签规则}\n\
+停顿标签：[停顿0.5] 这样写，秒数 0.3 到 {最长停顿}。用在换气、强调、转折、留悬念的地方，可以放在句中逗号后；\
+         不要每句都加，普通句子之间本来就有短停顿。\n\
+稿子里原有的标签原样保留。不要解释，不要加引号或标题，只输出插好标签的稿子。";
+
 /// What the read role's model is told: the avatar's moods (`(id, label)`) and actions as the tags it
 /// may insert, and that the words stay as they are.
 pub fn director_prompt(moods: &MoodTags, actions: &ActionTags) -> String {
-    let mut lines = vec![
-        "你是直播数字人的朗读编排。用户发来的是主播要照着念的稿子。".to_string(),
-        "规则：稿子的每一个字、每一个标点都必须原样保留，顺序不变，不增、不删、不改、不换说法；你只能在稿子里插入标签。".to_string(),
-    ];
+    director_with(moods, actions, DIRECTOR)
+}
+
+fn director_with(moods: &MoodTags, actions: &ActionTags, template: &str) -> String {
+    let mut lines = Vec::new();
     if !moods.is_empty() {
         let tags: String = moods.labels().iter().map(|label| format!("[{label}]")).collect();
         lines.push(format!("情绪标签：{tags}。放在句首，一直生效到下一个情绪标签；第一句前必须有一个；只在情绪真正变化的地方换。"));
@@ -149,12 +157,12 @@ pub fn director_prompt(moods: &MoodTags, actions: &ActionTags) -> String {
              整篇最多用一个：和稿子的内容或气氛对得上时，放在开场、收尾或最热闹的那一句前；对不上就不用。不和动作放在同一句。"
         ));
     }
-    lines.push(format!(
-        "停顿标签：[停顿0.5] 这样写，秒数 0.3 到 {MAX_PAUSE}。用在换气、强调、转折、留悬念的地方，可以放在句中逗号后；\
-         不要每句都加，普通句子之间本来就有短停顿。"
-    ));
-    lines.push("稿子里原有的标签原样保留。不要解释，不要加引号或标题，只输出插好标签的稿子。".to_string());
-    lines.join("\n")
+    let prompt = template.replace("{最长停顿}", &MAX_PAUSE.to_string());
+    if lines.is_empty() {
+        prompt.replace("{标签规则}\n", "").replace("{标签规则}", "")
+    } else {
+        prompt.replace("{标签规则}", &lines.join("\n"))
+    }
 }
 
 /// `directed` without the tags the avatar cannot play (a mood or action it has no clip for, an
@@ -186,7 +194,7 @@ pub async fn direct(
         return Err(format!("稿子超过 {MAX_DIRECTED_CHARS} 字，按原稿朗读"));
     }
     let messages = [
-        json!({ "role": "system", "content": director_prompt(moods, actions) }),
+        json!({ "role": "system", "content": director_with(moods, actions, &llm.instruction("format", "director", DIRECTOR)) }),
         json!({ "role": "user", "content": text }),
     ];
     let ask = Ask {
@@ -339,6 +347,12 @@ mod tests {
 
     fn moods() -> MoodTags {
         MoodTags::new(vec![("neutral".into(), "平静".into()), ("happy".into(), "开心".into()), ("sad".into(), "委屈".into())])
+    }
+
+    #[test]
+    fn a_custom_director_can_include_or_omit_the_dynamic_rules() {
+        assert_eq!(director_with(&moods(), &tags(), "只停顿{最长停顿}秒"), "只停顿1.2秒");
+        assert!(director_with(&moods(), &tags(), "{标签规则}").contains("[开心]"));
     }
 
     #[test]

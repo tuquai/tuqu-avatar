@@ -2124,6 +2124,11 @@ impl PiRolePool {
         }
     }
 
+    /// Include processes that are still starting. remove() waits on their per-agent lock.
+    pub(crate) async fn known_agents(&self) -> Vec<String> {
+        self.key_locks.lock().await.keys().cloned().collect()
+    }
+
     /// Stop and remove a single role from the pool.
     pub async fn remove(&self, agent: &str) -> bool {
         let key_lock = self.key_lock(agent).await;

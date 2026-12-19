@@ -20,6 +20,9 @@ pub struct ActionTags {
     tag: Option<Regex>,
 }
 
+pub(crate) const ACTION_PROMPT: &str = "某句话适合配肢体动作时（如问候挥手、比心示好、鼓掌点赞、点头摇头、卖萌展示，或对方提到某个动作），\
+             可以在句首再加一个动作标签，从{标签}中选；一次回复最多用一个；标签不会被读出来。";
+
 impl ActionTags {
     /// `actions`: the avatar's action clip ids; `moods`: the catalog that names them.
     pub fn new(actions: &[String], moods: &IndexMap<String, MoodSpec>) -> Self {
@@ -75,14 +78,15 @@ impl ActionTags {
 
     /// What the chat model is told; empty when the avatar has no actions.
     pub fn prompt(&self) -> String {
+        self.prompt_with(ACTION_PROMPT)
+    }
+
+    pub(crate) fn prompt_with(&self, template: &str) -> String {
         if self.actions.is_empty() {
             return String::new();
         }
         let tags: String = self.actions.iter().map(|(_, label)| format!("[{label}]")).collect();
-        format!(
-            "某句话适合配肢体动作时（如问候挥手、比心示好、鼓掌点赞、点头摇头、卖萌展示，或对方提到某个动作），\
-             可以在句首再加一个动作标签，从{tags}中选；一次回复最多用一个；标签不会被读出来。"
-        )
+        template.replace("{标签}", &tags)
     }
 
     /// Fallback gesture when the user explicitly cues an action this avatar has and the model
@@ -178,6 +182,8 @@ pub struct MoodTags {
     tag: Option<Regex>,
 }
 
+pub(crate) const MOOD_PROMPT: &str = "每句话前加一个情绪标签，从{标签}中选最贴切的{用法}；标签不会被读出来。";
+
 impl MoodTags {
     pub fn new(moods: Vec<(String, String)>) -> Self {
         let mut names: Vec<&str> = moods
@@ -212,6 +218,10 @@ impl MoodTags {
 
     /// What the chat model is told; empty when the avatar has no moods.
     pub fn prompt(&self) -> String {
+        self.prompt_with(MOOD_PROMPT)
+    }
+
+    pub(crate) fn prompt_with(&self, template: &str) -> String {
         if self.moods.is_empty() {
             return String::new();
         }
@@ -235,14 +245,12 @@ impl MoodTags {
                 hints.push(h);
             }
         }
-        if hints.is_empty() {
-            format!("每句话前加一个情绪标签，从{tags}中选最贴切的；标签不会被读出来。")
+        let usage = if hints.is_empty() {
+            String::new()
         } else {
-            format!(
-                "每句话前加一个情绪标签，从{tags}中选最贴切的（根据对方的话积极切换情绪，不要总用平静：{}）；标签不会被读出来。",
-                hints.join("，")
-            )
-        }
+            format!("（根据对方的话积极切换情绪，不要总用平静：{}）", hints.join("，"))
+        };
+        template.replace("{用法}", &usage).replace("{标签}", &tags)
     }
 
     /// Fallback mood when the user's words clearly call for an emotion the avatar has (such as
@@ -364,6 +372,13 @@ mod tests {
     #[test]
     fn a_mood_is_not_an_action() {
         assert_eq!(tags().pop("[开心]你好"), ("[开心]你好".to_string(), Vec::new()));
+    }
+
+    #[test]
+    fn custom_instructions_keep_the_available_tags() {
+        assert_eq!(tags().prompt_with("动作 {标签}"), "动作 [比心]");
+        assert_eq!(mood_tags().prompt_with("{标签}"), "[开心][非常开心][委屈]");
+        assert_eq!(MoodTags::default().prompt_with("unused"), "");
     }
 
     #[test]

@@ -54,6 +54,15 @@ pub fn build(workspaces: &Path, agent: &str, pi_root: &Path) -> io::Result<PathB
     workspace::validate_agent_name(agent)?;
     let sources = workspace::read(workspaces, agent)?;
 
+    build_from_files(agent, pi_root, &sources)
+}
+
+pub(super) fn build_from_files(
+    agent: &str,
+    pi_root: &Path,
+    sources: &BTreeMap<String, String>,
+) -> io::Result<PathBuf> {
+    workspace::validate_agent_name(agent)?;
     let target = pi_root.join(agent);
     workspace::ensure_dir_700(&target)?;
 
@@ -66,11 +75,13 @@ pub fn build(workspaces: &Path, agent: &str, pi_root: &Path) -> io::Result<PathB
     for name in COPIES {
         if let Some(&text) = cut.get(name) {
             files.insert(name, text.to_string());
+        } else if target.join(name).is_file() {
+            files.insert(name, String::new());
         }
     }
 
     let system = join_pair(&cut, &SYSTEM_FILES);
-    if !system.is_empty() {
+    if !system.is_empty() || target.join("SYSTEM.md").is_file() {
         files.insert(
             "SYSTEM.md",
             workspace::truncate_chars(&system, MAX_CHARS).to_string(),
@@ -78,7 +89,7 @@ pub fn build(workspaces: &Path, agent: &str, pi_root: &Path) -> io::Result<PathB
     }
 
     let agents = join_pair(&cut, &AGENTS_FILES);
-    if !agents.is_empty() {
+    if !agents.is_empty() || target.join("AGENTS.md").is_file() {
         files.insert(
             "AGENTS.md",
             workspace::truncate_chars(&agents, MAX_CHARS).to_string(),

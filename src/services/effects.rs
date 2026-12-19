@@ -195,19 +195,23 @@ pub fn infer_from_user(effects: &[(String, String)], user_message: &str) -> Opti
     None
 }
 
+pub(crate) const EFFECT_PROMPT: &str = "你还有几段画面动效，可以在回复里加一个动效标签让自己的画面动起来，从{标签}中选；\
+         当对方的话呼应某个动效的节日、主题或动作时（比如祝福“圣诞快乐”或提到圣诞就加圣诞相关动效，\
+         春节新年祝福就加春节相关动效，提到对应宠物或卖萌动作、夸你逗你、送礼物，或想看你的特效/动效时），\
+         请主动加上对应的 [动效:名称]，动效在你说完话后播放；普通无关闲聊不加，一次回复最多一个；标签不会被读出来。\
+         让自己的画面动起来只能用 [动效:名称]，不要写成 [特效:名称]：[特效:…] 只用来给观众发来的照片加效果。";
+
 /// What the chat model is told of the effects it may ask for now; empty when none.
 pub fn host_prompt(effects: &[(String, String)]) -> String {
+    host_prompt_with(effects, EFFECT_PROMPT)
+}
+
+pub(crate) fn host_prompt_with(effects: &[(String, String)], template: &str) -> String {
     if effects.is_empty() {
         return String::new();
     }
     let tags: String = effects.iter().map(|(_, name)| format!("[动效:{name}]")).collect();
-    format!(
-        "你还有几段画面动效，可以在回复里加一个动效标签让自己的画面动起来，从{tags}中选；\
-         当对方的话呼应某个动效的节日、主题或动作时（比如祝福“圣诞快乐”或提到圣诞就加圣诞相关动效，\
-         春节新年祝福就加春节相关动效，提到对应宠物或卖萌动作、夸你逗你、送礼物，或想看你的特效/动效时），\
-         请主动加上对应的 [动效:名称]，动效在你说完话后播放；普通无关闲聊不加，一次回复最多一个；标签不会被读出来。\
-         让自己的画面动起来只能用 [动效:名称]，不要写成 [特效:名称]：[特效:…] 只用来给观众发来的照片加效果。"
-    )
+    template.replace("{标签}", &tags)
 }
 
 /// The effects session `session` can play: built into its avatar and loaded when it connected.

@@ -77,11 +77,11 @@ impl AppState {
             paths.pi_agent_dir.clone(),
             settings.clone(),
         ));
-        let pi_harness = Arc::new(PiHarness::from_env_with_settings_and_auth(
+        let pi_harness = Arc::new(PiHarness::try_from_env_with_settings_and_auth(
             &paths.repo_root,
             settings.clone(),
             pi_auth.clone(),
-        ));
+        )?);
         let moods = MoodCatalog::new(paths.moods_json.clone(), paths.custom_moods_file.clone())?;
         match moods.give_console_actions_to_hosts(&paths.motion_dir) {
             Ok(dropped) if !dropped.is_empty() => {

@@ -1,3 +1,5 @@
+mod prompts;
+
 use axum::{
     Json, Router,
     extract::{Path, State},
@@ -21,6 +23,10 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/settings/test", post(test_role))
         .route("/api/settings/cloudflare/check", post(check_cloudflare))
         .route("/docs/{name}", get(serve_doc))
+        .route(
+            "/api/settings/pi/prompts",
+            get(prompts::get_prompts).post(prompts::save_prompts),
+        )
         .route("/api/settings/pi/models", post(list_pi_models))
         .route("/api/llm/routes", get(list_routes))
         .route("/api/llm/asks", get(list_asks))
