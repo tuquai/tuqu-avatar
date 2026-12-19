@@ -36,7 +36,16 @@ pub fn routes() -> Router<Arc<AppState>> {
 fn masked_settings_payload(state: &AppState) -> Value {
     let mut payload = state.settings.masked();
     if let Some(obj) = payload.as_object_mut() {
-        obj.insert("pi_auth".to_string(), state.pi_auth.status_json());
+        let auth = state.pi_auth.status_json();
+        let models = &auth["providers"]["local"]["models"];
+        if let Some(providers) = obj.get_mut("pi_providers").and_then(Value::as_object_mut) {
+            if auth["active_provider"] != "local" && models.as_array().is_none_or(Vec::is_empty) {
+                providers.remove("local");
+            } else if let Some(local) = providers.get_mut("local") {
+                local["models"] = models.clone();
+            }
+        }
+        obj.insert("pi_auth".to_string(), auth);
     }
     payload
 }

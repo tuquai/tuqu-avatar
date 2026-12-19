@@ -497,7 +497,9 @@ function updateHostModeHint() {
   const provider = $('pi-provider').value || (cfg?.pi?.provider) || 'deepseek';
   const authInfo = cfg?.pi_auth?.providers?.[provider];
   if (mode === 'pi') {
-    if (authInfo && !authInfo.ready) {
+    if (piSpec(provider).auth_type === 'local') {
+      msg(el, authInfo?.message || '使用 Pi 配置的本地模型，无需登录。', authInfo?.ready ? 'good' : 'warn');
+    } else if (authInfo && !authInfo.ready) {
       msg(el, `当前已选「Pi 接管」，但 ${piProvidersMap()[provider]?.name || provider} 尚未认证就绪：${authInfo.message || '请先完成下方认证。'}`, 'warn');
     } else {
       msg(el, `主播对话将由 Pi 接管（当前所选供应商：${piProvidersMap()[provider]?.name || provider}）。`, 'good');
@@ -647,7 +649,7 @@ function renderHostAndPi({ clearKeyInput = true } = {}) {
     const list = sorted.filter(([, spec]) => spec.auth_type === type);
     return list.length ? `<optgroup label="${label}">${list.map(option).join('')}</optgroup>` : '';
   };
-  $('pi-provider').innerHTML = group('订阅登录', 'subscription') + group('API key', 'api_key');
+  $('pi-provider').innerHTML = group('订阅登录', 'subscription') + group('API key', 'api_key') + group('本地', 'local');
   $('pi-provider').value = activeProvider;
 
   const modelValue = pi.model || piModelPresets(activeProvider)[0] || '';

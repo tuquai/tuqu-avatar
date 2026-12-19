@@ -1675,3 +1675,54 @@ async fn real_pi_switching_provider_deepseek_and_openai_codex_takes_effect_next_
     ds_handle.abort();
     codex_handle.abort();
 }
+
+#[tokio::test]
+async fn real_pi_host_uses_configured_local_model_without_subscription() {
+    let dir = TempDir::new().unwrap();
+    let (paths, state, app) = make_test_state(dir.path(), resolve_pi_170(), true);
+    let (_, initial) = get_json(&app, "/api/settings").await;
+    assert!(initial["data"]["pi_providers"]["local"].is_null());
+    let upstream = MockDeepSeekState::new("主播在线");
+    let (base, server) = start_mock_deepseek(upstream.clone()).await;
+    fs::create_dir_all(&paths.pi_agent_dir).unwrap();
+    fs::write(
+        paths.pi_agent_dir.join("models.json"),
+        json!({"providers": {"local": {
+            "baseUrl": base, "api": "openai-completions", "apiKey": "test-local-placeholder",
+            "models": [{"id": "qwen4-35b-a3b", "input": ["text"]}]
+        }}})
+        .to_string(),
+    )
+    .unwrap();
+
+    let (_, settings) = get_json(&app, "/api/settings").await;
+    assert_eq!(
+        settings["data"]["pi_providers"]["local"]["models"],
+        json!(["qwen4-35b-a3b"])
+    );
+    assert!(!settings.to_string().contains("test-local-placeholder"));
+    let (_, saved) = post_json(
+        &app,
+        "/api/settings",
+        json!({"host_mode": "pi", "pi": {"provider": "local", "model": "qwen4-35b-a3b"}}),
+    )
+    .await;
+    assert_eq!(saved["data"]["pi_auth"]["active_ready"], true);
+    let profile = HostProfile {
+        name: "小云",
+        intro: "",
+        system_prompt: "test",
+    };
+    let reply = state
+        .pi_harness
+        .complete_host("host-local", &profile, "在吗？", Duration::from_secs(30))
+        .await
+        .unwrap();
+    assert!(matches!(reply, HostPiOutcome::Reply(r) if r.text == "主播在线"));
+    assert_eq!(
+        upstream.chat_requests.lock().unwrap()[0].1["model"],
+        "qwen4-35b-a3b"
+    );
+    state.pi_harness.stop_all().await;
+    server.abort();
+}

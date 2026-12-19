@@ -559,10 +559,19 @@ impl PiAuthManager {
         let mut providers = serde_json::Map::new();
         for spec in PI_PROVIDERS {
             let err = errors.get(spec.id).map(String::as_str);
-            let status = if spec.auth_type == "subscription" {
-                self.subscription_status(spec, &settings_data, &login_snap, err)
-            } else {
-                self.key_status(spec, &settings_data, err)
+            let status = match spec.auth_type {
+                "subscription" => self.subscription_status(spec, &settings_data, &login_snap, err),
+                "local" => {
+                    let models = self.local_models();
+                    let ready = !models.is_empty()
+                        && (active_provider != spec.id || models.contains(&settings_data.pi.model));
+                    json!({
+                        "provider": spec.id, "auth_type": "local", "models": models,
+                        "ready": ready, "status": if ready { "ready" } else { "not_ready" },
+                        "message": if ready { "已配置本地模型，无需登录。" } else { LOCAL_MODEL_MISSING },
+                    })
+                }
+                _ => self.key_status(spec, &settings_data, err),
             };
             providers.insert(spec.id.to_string(), status);
         }
@@ -583,6 +592,42 @@ impl PiAuthManager {
         })
     }
 
+    /// Expose only model IDs. Pi owns the endpoint, headers and credentials.
+    fn local_models(&self) -> Vec<String> {
+        let Ok(raw) = fs::read_to_string(self.agent_dir.join("models.json")) else {
+            return Vec::new();
+        };
+        let Ok(config) = serde_json::from_str::<Value>(raw.trim_start_matches('\u{feff}')) else {
+            return Vec::new();
+        };
+        let local = &config["providers"]["local"];
+        let Some(url) = local["baseUrl"]
+            .as_str()
+            .and_then(|s| url::Url::parse(s).ok())
+        else {
+            return Vec::new();
+        };
+        if !matches!(url.scheme(), "http" | "https")
+            || !matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
+            || local["api"] != "openai-completions"
+            || local["apiKey"]
+                .as_str()
+                .is_none_or(|key| key.trim().is_empty())
+        {
+            return Vec::new();
+        }
+        local["models"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|model| model["id"].as_str())
+            .filter(|id| {
+                !id.is_empty() && id.chars().count() <= 100 && !id.contains(char::is_whitespace)
+            })
+            .map(str::to_owned)
+            .collect()
+    }
+
     /// The provider's key from settings or its environment variable, if any.
     fn provider_key(&self, spec: &PiProviderSpec, settings_data: &SettingsData) -> String {
         if spec.key.is_empty() {
@@ -596,6 +641,13 @@ impl PiAuthManager {
     pub fn ensure_provider_ready(&self, provider: &str) -> Result<(), String> {
         let spec = spec_of(provider)?;
         let settings_data = self.settings.load();
+        if spec.auth_type == "local" {
+            return self
+                .local_models()
+                .contains(&settings_data.pi.model)
+                .then_some(())
+                .ok_or_else(|| LOCAL_MODEL_MISSING.to_string());
+        }
         let has_key = !self.provider_key(spec, &settings_data).trim().is_empty();
         let stored = inspect_auth_file(&self.agent_dir, spec.id);
         if spec.auth_type == "subscription" {
@@ -1178,11 +1230,17 @@ impl PiAuthManager {
         verify_remote: bool,
     ) -> Result<Value, String> {
         let spec = spec_of(provider)?;
-        if spec.auth_type == "subscription" {
-            self.check_subscription(spec, refresh_oauth).await
-        } else {
-            self.check_key(spec, key_override, base_url_override, verify_remote)
-                .await
+        match spec.auth_type {
+            "subscription" => self.check_subscription(spec, refresh_oauth).await,
+            "local" => {
+                let mut status = self.status_json();
+                status["check"] = status["providers"][provider].clone();
+                Ok(status)
+            }
+            _ => {
+                self.check_key(spec, key_override, base_url_override, verify_remote)
+                    .await
+            }
         }
     }
 
@@ -1442,6 +1500,13 @@ impl PiAuthManager {
     /// it has a login or a key. Each is (model id, sees pictures).
     pub async fn list_models(&self, provider: &str, key_override: Option<&str>) -> Result<Vec<(String, bool)>, String> {
         let spec = spec_of(provider)?;
+        if spec.auth_type == "local" {
+            let models = self.local_models();
+            if models.is_empty() {
+                return Err(LOCAL_MODEL_MISSING.to_string());
+            }
+            return Ok(models.into_iter().map(|id| (id, false)).collect());
+        }
         let key = key_override
             .map(str::trim)
             .filter(|k| !k.is_empty())
@@ -1478,6 +1543,9 @@ impl PiAuthManager {
         Ok(models)
     }
 }
+
+const LOCAL_MODEL_MISSING: &str =
+    "请检查 Pi 的 models.json 中 providers.local 的本机地址和模型名。";
 
 fn spec_of(provider: &str) -> Result<&'static PiProviderSpec, String> {
     pi_provider_spec(provider).ok_or_else(|| format!("不支持的 Pi 供应商：{provider}"))
@@ -1649,7 +1717,11 @@ mod tests {
         let settings_keys: Vec<&str> = crate::data::settings::key_names().collect();
         for spec in PI_PROVIDERS {
             assert!(!spec.brand.is_empty(), "{}", spec.id);
-            assert!(spec.auth_type == "subscription" || spec.auth_type == "api_key", "{}", spec.id);
+            assert!(
+                matches!(spec.auth_type, "subscription" | "api_key" | "local"),
+                "{}",
+                spec.id
+            );
             if spec.auth_type == "api_key" {
                 assert!(!spec.key.is_empty(), "{} has neither a login nor a key", spec.id);
             }
@@ -1657,6 +1729,28 @@ mod tests {
                 assert!(settings_keys.contains(&spec.key), "{} uses unknown key {}", spec.id, spec.key);
                 assert!(spec.env.ends_with("_API_KEY"), "{}", spec.id);
             }
+        }
+    }
+
+    #[test]
+    fn local_provider_needs_a_loopback_endpoint_and_the_selected_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Arc::new(SettingsStore::new(dir.path().join("settings.json")));
+        let auth = PiAuthManager::with_pi_bin(dir.path().into(), settings.clone(), "pi".into());
+        settings
+            .save(&json!({"pi": {"provider": "local", "model": "test"}}))
+            .unwrap();
+        for (url, model) in [
+            ("https://example.org/v1", "test"),
+            ("http://localhost/v1", "another"),
+        ] {
+            let config = json!({"providers": {"local": {
+                "baseUrl": url, "api": "openai-completions", "apiKey": "local",
+                "models": [{"id": model}]
+            }}});
+            fs::write(dir.path().join("models.json"), config.to_string()).unwrap();
+            assert!(auth.ensure_provider_ready("local").is_err());
+            assert_eq!(auth.status_json()["active_ready"], false);
         }
     }
 

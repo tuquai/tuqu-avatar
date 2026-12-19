@@ -122,7 +122,7 @@ pub struct PiProviderSpec {
     pub name: &'static str,
     /// short name for messages: "{brand} 订阅", "{brand} API Key"
     pub brand: &'static str,
-    /// "subscription": `pi auth login <id>`; "api_key": a key only
+    /// "subscription": `pi auth login <id>`; "api_key": a key only; "local": Pi models.json
     pub auth_type: &'static str,
     /// the settings key (as in `keys`) handed to Pi as `env`; "" when it has none.
     /// A subscription provider with a key is ready with either.
@@ -205,6 +205,16 @@ pub const PI_PROVIDERS: &[PiProviderSpec] = &[
     pi_key("minimax-cn", "MiniMax API", "MiniMax", "minimax", "MINIMAX_CN_API_KEY", false),
     pi_key("mistral", "Mistral API", "Mistral", "mistral", "MISTRAL_API_KEY", false),
     pi_key("groq", "Groq API", "Groq", "groq", "GROQ_API_KEY", false),
+    PiProviderSpec {
+        id: "local",
+        name: "本地模型（OpenAI 兼容）",
+        brand: "本地模型",
+        auth_type: "local",
+        key: "",
+        env: "",
+        vision: false,
+        models: &[],
+    },
 ];
 
 pub fn pi_provider_spec(id: &str) -> Option<&'static PiProviderSpec> {

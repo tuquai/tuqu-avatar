@@ -126,6 +126,11 @@ function createServerState() {
         tools: { ...state.pi.tools },
       },
       pi_providers: {
+        local: {
+          name: '本地模型（OpenAI 兼容）',
+          auth_type: 'local',
+          models: ['qwen4-35b-a3b'],
+        },
         deepseek: {
           name: 'DeepSeek API',
           auth_type: 'api_key',
@@ -213,7 +218,7 @@ function createServerState() {
           srv.state.host_mode = body.host_mode;
         }
         if (body.pi) {
-          if (!['deepseek', 'openai-codex'].includes(body.pi.provider)) {
+          if (!['deepseek', 'openai-codex', 'local'].includes(body.pi.provider)) {
             return route.fulfill({ json: { code: -1, msg: `不支持的 Pi 供应商：${body.pi.provider}` } });
           }
           const m = String(body.pi.model ?? '').trim();
@@ -488,6 +493,14 @@ function createServerState() {
     await page.waitForFunction(() => document.getElementById('saveMsg').textContent.includes('HTTP 500'));
     assert.equal(await page.locator('#saveMsg').evaluate((el) => el.classList.contains('bad')), true);
     console.log('PASS invalid inputs and server save failures display explicit error reasons');
+
+    await page.locator('#pi-provider').selectOption('local');
+    await settled();
+    assert.equal(srv.state.pi.provider, 'local');
+    assert.equal(srv.state.pi.model, 'qwen4-35b-a3b');
+    assert.equal(await page.locator('#pi-auth-openai').isVisible(), false);
+    assert.equal(await page.locator('#pi-auth-deepseek').isVisible(), false);
+    console.log('PASS local model selection saves without a subscription or API key prompt');
 
     assert.deepEqual(errors, []);
     console.log('PASS zero uncaught page errors');
