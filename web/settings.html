@@ -168,6 +168,11 @@ button.danger:hover { border-color: var(--bad); background: #ff8a8014; }
   color: var(--warn); border: 1px solid #ffb02066;
 }
 .hint.warn { color: var(--warn); }
+#pi-prompts summary { cursor: pointer; }
+#pi-prompts select { width: 100%; min-width: 0; }
+#pi-prompts .prompt-actions { margin: 12px 0; }
+#prompt-count { margin-right: auto; color: var(--dim); }
+#prompt-output { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--panel-2); padding: 12px; font: inherit; }
 </style>
 </head>
 <body>
@@ -326,6 +331,36 @@ button.danger:hover { border-color: var(--bad); background: #ff8a8014; }
     <h3 class="subhead">Pi 工具权限</h3>
     <p class="hint" style="margin: 0;">以下权限仅在「Pi 接管」时生效，可逐项独立开关。关闭后由服务端直接拒绝调用；本地命令执行即使开启仍受黑名单和危险命令审批守卫约束。</p>
     <div class="tool-list" id="pi-tools"><div class="skeleton"></div><div class="skeleton"></div></div>
+
+    <hr class="pi-divider">
+    <details id="pi-prompts" data-nosave>
+      <summary class="subhead">Pi 系统提示词</summary>
+      <p class="hint">在这里单独保存提示词，下一轮对话生效。工具权限和屏蔽词仍由各自的设置控制。</p>
+      <div id="prompt-panel" class="hidden">
+        <div class="grid">
+          <label for="prompt-group">应用范围</label>
+          <select id="prompt-group"></select>
+          <label for="prompt-field">提示词</label>
+          <select id="prompt-field"></select>
+        </div>
+        <p class="hint" id="prompt-help"></p>
+        <textarea id="prompt-text" aria-label="提示词正文" rows="9" spellcheck="false" aria-describedby="prompt-help"></textarea>
+        <select id="prompt-mode" aria-label="主人系统提示词模式" class="hidden">
+          <option value="append">保留 Pi 内置提示词，追加主人设定</option>
+          <option value="replace">用主人设定替换 Pi 内置提示词</option>
+        </select>
+        <div class="line prompt-actions">
+          <span id="prompt-count" class="state"></span>
+          <button type="button" id="prompt-reset">恢复本项默认值</button>
+          <button type="button" id="prompt-save" class="primary">保存提示词</button>
+        </div>
+        <details id="prompt-preview" class="hidden">
+          <summary>预览合并后的提示词</summary>
+          <pre id="prompt-output"></pre>
+        </details>
+      </div>
+      <p class="hint" role="status" id="prompt-status"></p>
+    </details>
   </section>
 
   <section aria-labelledby="h-keys">
@@ -381,7 +416,7 @@ button.danger:hover { border-color: var(--bad); background: #ff8a8014; }
   </section>
 
   <div class="bar">
-    <span class="hint" id="saveMsg" role="status">改动会自动保存：选项改了就存，文字填完点到别处就存。</span>
+    <span class="hint" id="saveMsg" role="status">Pi 提示词需单独保存。其他选项改后自动保存，文字填完点到别处就存。</span>
   </div>
 </main>
 
@@ -1267,6 +1302,119 @@ $('btn-pi-copy-url').onclick = () => copyText($('pi-openai-auth-url-text').textC
 $('btn-pi-copy-code').onclick = () => copyText($('pi-openai-user-code').textContent, $('pi-auth-msg-openai'), '设备码');
 $('btn-pi-deepseek-check').onclick = () => checkPiAuth('key');
 $('btn-pi-deepseek-clear').onclick = () => save({ keys: { [piKeyName()]: null } });
+
+// Prompts have their own explicit save, so leaving a textarea never restarts Pi.
+(() => {
+  const url = '/api/settings/pi/prompts';
+  const panel = $('prompt-panel'), scope = $('prompt-group'), field = $('prompt-field');
+  const text = $('prompt-text'), mode = $('prompt-mode'), status = $('prompt-status');
+  const reset = $('prompt-reset'), save = $('prompt-save');
+  const names = {
+    'AGENTS.md': '行为规则 · AGENTS.md', 'USER.md': '对话对象 · USER.md',
+    'SOUL.md': '人设与边界 · SOUL.md', 'IDENTITY.md': '身份 · IDENTITY.md',
+    reply: '弹幕回复', decide: '何时搜索', search: '联网搜索', chat: '主播回复（含弹幕）',
+    read: '照稿编排', work: '文件处理', persona: '角色档案', vision: '看画面',
+    mood: '情绪标签', action: '动作标签', effect: '动效标签', director: '照稿编排规则', filler: '已说开场语',
+    speech: '口语与旁白', photo: '拍照与画图', edit: '修图与合影', rewrite: '改写图片提示词',
+    mode: '内置提示词模式',
+  };
+  const tips = {
+    hosts: '适用于沿用默认规则的主播和角色。单独设置过的同一项优先。',
+    live: '用于 OBS 直播弹幕。开启搜索时，判断指令中的【查】用于触发联网搜索。',
+    tasks: '每类任务有独立的 SYSTEM.md。任务本身还会提供材料和输出格式要求。',
+    format: 'Pi 接管时按场景附加。保留花括号占位符，可自动填入当前形象的标签、用法和停顿上限。',
+    owner: '替换前请先在「主人对话」里填写人设或身份。此选项不改变工具权限。',
+  };
+  const order = ['hosts', 'live', 'format', 'tasks', 'owner'];
+  let groups, group, draft = {}, busy = false;
+  const dirty = () => Object.keys(draft).length > 0;
+  const current = () => groups[group];
+  const value = key => Object.hasOwn(draft, key) ? draft[key] ?? current().defaults[key] : current().values[key];
+  const editor = () => field.value === 'mode' ? mode : text;
+  function update() {
+    const k = field.value;
+    const custom = Object.hasOwn(draft, k) ? draft[k] !== null : current().custom.includes(k);
+    $('prompt-count').textContent = (custom ? '自定义' : '默认') +
+      (k === 'mode' ? '' : ' · ' + Array.from(value(k)).length + ' 字');
+    reset.disabled = busy || !custom;
+    save.disabled = busy || !dirty();
+    for (const el of [scope, field, mode, text]) el.disabled = busy;
+    const files = 'SOUL.md' in current().values;
+    $('prompt-preview').classList.toggle('hidden', !files);
+    if (files) {
+      const pair = (a, b) => [value(a), value(b)].map(t => t.trim()).filter(Boolean).join('\n\n');
+      $('prompt-output').textContent = 'SYSTEM.md\n' + pair('SOUL.md', 'IDENTITY.md') +
+        '\n\nAGENTS.md\n' + pair('AGENTS.md', 'USER.md');
+    }
+    if (!busy) msg(status, dirty() ? '本组有 ' + Object.keys(draft).length + ' 项尚未保存。' : '', 'warn');
+  }
+  function showField() {
+    text.classList.toggle('hidden', field.value === 'mode');
+    mode.classList.toggle('hidden', field.value !== 'mode');
+    editor().value = value(field.value);
+    update();
+  }
+  function showGroup(selected) {
+    group = scope.value;
+    draft = {};
+    const keys = Object.keys(current().values);
+    field.replaceChildren(...Object.keys(names).filter(k => keys.includes(k)).map(k => new Option(names[k], k)));
+    if (keys.includes(selected)) field.value = selected;
+    $('prompt-help').textContent = tips[group] ||
+      '仅用于这组对话。人设与身份合并成 SYSTEM.md，行为规则与对话对象合并成 AGENTS.md。每组文件合并后最多 20000 字。';
+    showField();
+  }
+  scope.onchange = () => {
+    if (dirty() && !confirm('切换范围会放弃本组未保存的提示词，继续吗？')) { scope.value = group; return; }
+    showGroup();
+  };
+  field.onchange = () => showField();
+  text.oninput = mode.onchange = () => {
+    const k = field.value;
+    if (editor().value === current().values[k]) delete draft[k];
+    else draft[k] = editor().value;
+    update();
+  };
+  reset.onclick = () => {
+    if (current().custom.includes(field.value)) draft[field.value] = null;
+    else delete draft[field.value];
+    showField();
+  };
+  save.onclick = async () => {
+    busy = true;
+    update();
+    msg(status, '保存中…', 'busy');
+    try {
+      const result = await api(url, { group, changes: draft });
+      groups = result.groups;
+      busy = false;
+      showGroup(field.value);
+      msg(status, '已保存，下一轮对话生效。', 'good');
+    } catch (err) {
+      busy = false;
+      update();
+      msg(status, '未保存，请重试。' + err.message, 'bad');
+    }
+  };
+  $('pi-prompts').ontoggle = async function () {
+    if (!this.open || groups || busy) return;
+    busy = true;
+    msg(status, '读取中…', 'busy');
+    try {
+      const data = await api(url);
+      groups = data.groups;
+      const ids = [...order.filter(id => groups[id]), ...Object.keys(groups).filter(id => !order.includes(id))];
+      scope.replaceChildren(...ids.map(id => new Option(groups[id].label, id)));
+      busy = false;
+      showGroup();
+      panel.classList.remove('hidden');
+    } catch (err) {
+      busy = false;
+      msg(status, '读取失败，重新展开可重试。' + err.message, 'bad');
+    }
+  };
+  window.addEventListener('beforeunload', e => { if (dirty()) { e.preventDefault(); e.returnValue = ''; } });
+})();
 
 renderRoutes();  // on its own: it needs only the server's routes, not the settings above
 window.addEventListener('focus', renderRoutes);  // a Pi login, or a failure seen on another page

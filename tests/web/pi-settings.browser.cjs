@@ -191,11 +191,26 @@ function createServerState() {
     page.on('pageerror', (e) => errors.push(e.message));
 
     const srv = createServerState();
+    const promptGroup = { label: '主播通用规则', defaults: { 'AGENTS.md': '原始规则', 'USER.md': '观众' },
+      values: { 'AGENTS.md': '原始规则', 'USER.md': '观众' }, custom: [] };
+    let rejectPrompt = false;
 
     await page.route(base + '/**', async (route) => {
       const url = new URL(route.request().url());
       if (['/settings.html', '/nav.js', '/llm.js'].includes(url.pathname)) {
         return route.fulfill({ path: path.join(web, url.pathname.slice(1)) });
+      }
+      if (url.pathname === '/api/settings/pi/prompts') {
+        if (route.request().method() === 'POST') {
+          if (rejectPrompt) return route.fulfill({ json: { code: -1, msg: '写入失败' } });
+          const { group, changes } = route.request().postDataJSON();
+          assert.equal(group, 'hosts');
+          for (const [k, text] of Object.entries(changes)) {
+            promptGroup.values[k] = text ?? promptGroup.defaults[k];
+            promptGroup.custom = text === null ? [] : [k];
+          }
+        }
+        return route.fulfill({ json: { code: 0, data: { groups: { hosts: promptGroup } } } });
       }
       if (url.pathname === '/api/settings' && route.request().method() === 'GET') {
         return route.fulfill({ json: { code: 0, data: srv.settingsPayload() } });
@@ -337,6 +352,28 @@ function createServerState() {
 
     await page.goto(base + '/settings.html');
     await page.waitForSelector('#pi-tool-web_search');
+
+    await page.locator('#pi-prompts summary').first().click({ timeout: 3000 });
+    const editor = page.locator('#prompt-text');
+    await editor.fill('新规则 <script>文本</script>');
+    rejectPrompt = true;
+    await page.click('#prompt-save');
+    await page.waitForFunction(() => document.querySelector('#prompt-status').textContent.includes('写入失败'));
+    assert.equal(await editor.inputValue(), '新规则 <script>文本</script>');
+    rejectPrompt = false;
+    await page.click('#prompt-save');
+    await page.waitForFunction(() => document.querySelector('#prompt-status').textContent.includes('已保存'));
+    await page.reload();
+    await page.locator('#pi-prompts summary').first().click();
+    await editor.waitFor();
+    assert.equal(await editor.inputValue(), '新规则 <script>文本</script>');
+    await page.click('#prompt-reset');
+    assert.equal(await editor.inputValue(), '原始规则');
+    await page.click('#prompt-save');
+    await page.waitForFunction(() => document.querySelector('#prompt-status').textContent.includes('已保存'));
+    assert.deepEqual(promptGroup.custom, []);
+    assert.deepEqual(posts, []);
+    console.log('PASS prompt save, reload, error recovery and reset are independent of normal auto-save');
 
     // 1. Default state rendered properly, including dynamically exposed tools
     assert.equal(await page.locator('#host-mode-api').isChecked(), true);
