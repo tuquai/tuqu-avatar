@@ -27,3 +27,20 @@ test('a calibration change waits for a different ready publisher even if polling
   assert.equal(previewState({...old,ready:false},null),null);
   assert.equal(previewState({...old,readyTime:'second'},'first'),'second');
 });
+
+test('public HLS gets the same 1-second-keyframe video with AAC audio, from one encode', () => {
+  const args = transcodeArgs('in','rtsp://h/preview',0,'rtsp://h/public');
+  assert.equal(args.filter(a => a === 'libx264').length,1,'the video is encoded once');
+  assert.equal(args[args.indexOf('-g')+1],'30');
+  assert.equal(args[args.indexOf('-c:a:0')+1],'libopus');
+  assert.equal(args[args.indexOf('-c:a:1')+1],'aac');
+  const outputs = args.at(-1).split('|');
+  assert.match(outputs[0], /select=\\'v,a\\:0\\'.*\]rtsp:\/\/h\/preview$/);
+  assert.match(outputs[1], /select=\\'v,a\\:1\\'.*\]rtsp:\/\/h\/public$/);
+  assert.ok(outputs.every(o => o.includes('onfail=ignore')),'one output failing does not stop the other');
+});
+test('without a public output the preview is sent alone', () => {
+  const args = transcodeArgs('in','rtsp://h/preview',0);
+  assert.ok(!args.includes('tee') && !args.includes('aac'));
+  assert.equal(args.at(-1),'rtsp://h/preview');
+});

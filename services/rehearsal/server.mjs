@@ -38,14 +38,17 @@ const config = {
     {user:'any',ips:[network.cidr],permissions:[{action:'publish',path:stream}]},
     {user:'any',ips:[addr],permissions:[{action:'read',path:stream}]},
     {user:'any',ips:[privateAddress],permissions:[{action:'api'},{action:'read',path:stream},
-      {action:'read',path:'preview'},{action:'publish',path:'preview'}]},
+      {action:'read',path:'preview'},{action:'publish',path:'preview'},
+      {action:'read',path:'public'},{action:'publish',path:'public'}]},
   ],
-  paths:{[stream]:{source:'publisher',overridePublisher:false},preview:{source:'publisher',overridePublisher:false}},
+  paths:{[stream]:{source:'publisher',overridePublisher:false},preview:{source:'publisher',overridePublisher:false},
+    public:{source:'publisher',overridePublisher:false}},
 };
 writeFileSync(dir + '/local.yml', JSON.stringify(config));
 const media = spawn(dir + '/bin/mediamtx', [dir + '/local.yml'], {stdio:'inherit'});
-const transcode = relay('rtmp://'+addr+':1935/'+stream, 'rtsp://127.0.0.1:18253/preview');
-let realtime = false, correction = 0, format = null, cropLeft = false;
+// One encode feeds both the LAN's WebRTC (preview) and the public entrance's HLS (public): see transcodeArgs.
+const transcode = relay('rtmp://'+addr+':1935/'+stream, 'rtsp://127.0.0.1:18253/preview', 'rtsp://127.0.0.1:18253/public');
+let realtime = false, publicReady = false, correction = 0, format = null, cropLeft = false;
 let preview = null, retiring = null;
 let exiting = false;
 media.on('exit', () => process.exit(exiting ? 0 : 1));
@@ -75,6 +78,7 @@ async function update() {
     preview = previewState(items.find(p => p.name === 'preview'), retiring);
     realtime = !!preview;
     if (realtime) retiring = null;
+    publicReady = !!items.find(p => p.name === 'public')?.ready;
     ready = true;
     tracks = path?.tracks || [];
     const videoTrack = path?.tracks2?.find(t => t.codecProps?.width)?.codecProps;
@@ -84,7 +88,7 @@ async function update() {
     live = !!path?.ready;
   } catch {
     if (live) room.reset();
-    ready = live = realtime = false;
+    ready = live = realtime = publicReady = false;
   }
   if (!exiting) transcode(live, correction);
   try {
@@ -248,7 +252,9 @@ async function handle(req,res,isPublic=false) {
   if (owner && name === 'qr.png') return reply(200, qr, 'image/png');
   if (Object.hasOwn(files,name)) return reply(200,files[name][1],files[name][0]+'; charset=utf-8');
   if (live && /^video\/[\w.-]+\.(m3u8|mp4|m4s|ts)$/.test(name)) {
-    const upstream = await fetch('http://127.0.0.1:18251/'+stream+'/'+name.slice(6)+url.search,{signal:AbortSignal.timeout(12000)});
+    // Public viewers get the 1-second-keyframe copy when the shared encode runs; otherwise OBS's own stream.
+    const path = isPublic && publicReady ? 'public' : stream;
+    const upstream = await fetch('http://127.0.0.1:18251/'+path+'/'+name.slice(6)+url.search,{signal:AbortSignal.timeout(12000)});
     if (!upstream.ok) return reply(404,{});
     return reply(200,Buffer.from(await upstream.arrayBuffer()),upstream.headers.get('content-type') || 'video/mp4');
   }

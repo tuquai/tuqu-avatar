@@ -182,7 +182,9 @@ function compatible() {
   if (video.canPlayType('application/vnd.apple.mpegurl')) {
     video.src = src;
   } else if (window.Hls?.isSupported()) {
-    player = new Hls({liveSyncDurationCount:1.25,liveMaxLatencyDurationCount:2.5,
+    // Counts of segments. The public entrance gets 1-second segments over the internet: keep 2 s of
+    // buffer so a slow segment does not stall. The LAN reference plays OBS's own, longer segments.
+    player = new Hls({liveSyncDurationCount:compatOnly ? 2 : 1.25,liveMaxLatencyDurationCount:compatOnly ? 5 : 2.5,
       maxLiveSyncPlaybackRate:1.1,maxBufferLength:6});
     player.on(Hls.Events.ERROR, (_, data) => { if (data.fatal) reconnect(); });
     player.loadSource(src);
