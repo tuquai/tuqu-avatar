@@ -1708,6 +1708,8 @@ async fn real_pi_host_uses_configured_local_model_without_subscription() {
     )
     .await;
     assert_eq!(saved["data"]["pi_auth"]["active_ready"], true);
+    let (_, routes) = get_json(&app, "/api/llm/routes").await;
+    assert_eq!(routes["data"]["routes"]["vision"]["ready"], false);
     let profile = HostProfile {
         name: "小云",
         intro: "",
@@ -1725,4 +1727,33 @@ async fn real_pi_host_uses_configured_local_model_without_subscription() {
     );
     state.pi_harness.stop_all().await;
     server.abort();
+}
+
+#[tokio::test]
+async fn local_vision_follows_the_selected_models_input_types() {
+    let dir = TempDir::new().unwrap();
+    let (paths, _state, app) = make_test_state(dir.path(), "pi".into(), true);
+    fs::create_dir_all(&paths.pi_agent_dir).unwrap();
+    fs::write(
+        paths.pi_agent_dir.join("models.json"),
+        json!({"providers": {"local": {
+            "baseUrl": "http://localhost/v1", "api": "openai-completions", "apiKey": "local",
+            "models": [{"id": "text"}, {"id": "camera", "input": ["text", "image"]}]
+        }}})
+        .to_string(),
+    )
+    .unwrap();
+    let (_, listed) = post_json(&app, "/api/settings/pi/models", json!({"provider":"local"})).await;
+    assert_eq!(listed["data"]["vision"], json!(["camera"]));
+    for (model, ready) in [("camera", true), ("text", false)] {
+        let (_, saved) = post_json(
+            &app,
+            "/api/settings",
+            json!({"host_mode": "pi", "pi": {"provider": "local", "model": model}}),
+        )
+        .await;
+        assert_eq!(saved["data"]["pi_providers"]["local"]["vision"], ready);
+        let (_, routes) = get_json(&app, "/api/llm/routes").await;
+        assert_eq!(routes["data"]["routes"]["vision"]["ready"], ready);
+    }
 }

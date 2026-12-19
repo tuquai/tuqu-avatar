@@ -120,7 +120,7 @@ scripts/install.sh
 | API 接管 | 在「大模型的 API key」填写服务商的密钥，点击输入框外保存。到「每件事用哪个模型」找到「直播回复」，选择对应服务商和模型 |
 | Pi 接管 | 确认已安装 Pi，选择服务商和模型。按页面提示登录、填写 API Key 或选择本地模型。只开启需要的工具权限 |
 
-**用 Pi 连接本地模型。** 在 `data/pi/agent/models.json` 的 `providers` 中添加 `local`，保留已有供应商。下面的示例适用于只监听本机、无需密钥的 OpenAI 兼容接口，`local` 是 Pi 所需的占位密钥。把端口和模型名换成实际值，刷新设置页，选择「Pi 接管」→「本地模型（OpenAI 兼容）」。该选项只用于文字输入。
+**用 Pi 连接本地模型。** 在 `data/pi/agent/models.json` 的 `providers` 中添加 `local`，保留已有供应商。下面的示例适用于只监听本机、无需密钥的 OpenAI 兼容接口，`local` 是 Pi 所需的占位密钥。把端口和模型名换成实际值，刷新设置页，选择「Pi 接管」→「本地模型（OpenAI 兼容）」。若服务支持图片输入，把 `input` 设为 `["text", "image"]` 即可开启「看画面」。
 
 ```json
 {

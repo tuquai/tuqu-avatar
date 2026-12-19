@@ -43,6 +43,7 @@ fn masked_settings_payload(state: &AppState) -> Value {
                 providers.remove("local");
             } else if let Some(local) = providers.get_mut("local") {
                 local["models"] = models.clone();
+                local["vision"] = auth["providers"]["local"]["vision"].clone();
             }
         }
         obj.insert("pi_auth".to_string(), auth);

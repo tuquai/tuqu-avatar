@@ -562,11 +562,14 @@ impl PiAuthManager {
             let status = match spec.auth_type {
                 "subscription" => self.subscription_status(spec, &settings_data, &login_snap, err),
                 "local" => {
-                    let models = self.local_models();
-                    let ready = !models.is_empty()
-                        && (active_provider != spec.id || models.contains(&settings_data.pi.model));
+                    let catalog = self.local_models();
+                    let selected = catalog.iter().find(|(id, _)| id == &settings_data.pi.model);
+                    let ready =
+                        !catalog.is_empty() && (active_provider != spec.id || selected.is_some());
                     json!({
-                        "provider": spec.id, "auth_type": "local", "models": models,
+                        "provider": spec.id, "auth_type": "local",
+                        "models": catalog.iter().map(|(id, _)| id).collect::<Vec<_>>(),
+                        "vision": active_provider == spec.id && selected.is_some_and(|(_, sees)| *sees),
                         "ready": ready, "status": if ready { "ready" } else { "not_ready" },
                         "message": if ready { "已配置本地模型，无需登录。" } else { LOCAL_MODEL_MISSING },
                     })
@@ -592,8 +595,8 @@ impl PiAuthManager {
         })
     }
 
-    /// Expose only model IDs. Pi owns the endpoint, headers and credentials.
-    fn local_models(&self) -> Vec<String> {
+    /// Expose only model IDs and image support. Pi owns the endpoint, headers and credentials.
+    fn local_models(&self) -> Vec<(String, bool)> {
         let Ok(raw) = fs::read_to_string(self.agent_dir.join("models.json")) else {
             return Vec::new();
         };
@@ -620,12 +623,27 @@ impl PiAuthManager {
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|model| model["id"].as_str())
-            .filter(|id| {
-                !id.is_empty() && id.chars().count() <= 100 && !id.contains(char::is_whitespace)
+            .filter_map(|model| {
+                let id = model["id"].as_str()?;
+                if id.is_empty() || id.chars().count() > 100 || id.contains(char::is_whitespace) {
+                    return None;
+                }
+                let vision = model["input"]
+                    .as_array()
+                    .is_some_and(|types| types.iter().any(|t| t == "image"));
+                Some((id.to_owned(), vision))
             })
-            .map(str::to_owned)
             .collect()
+    }
+
+    pub fn model_has_vision(&self, spec: &PiProviderSpec, model: &str) -> bool {
+        if spec.auth_type == "local" {
+            self.local_models()
+                .iter()
+                .any(|(id, sees)| id == model && *sees)
+        } else {
+            spec.vision
+        }
     }
 
     /// The provider's key from settings or its environment variable, if any.
@@ -644,7 +662,8 @@ impl PiAuthManager {
         if spec.auth_type == "local" {
             return self
                 .local_models()
-                .contains(&settings_data.pi.model)
+                .iter()
+                .any(|(id, _)| id == &settings_data.pi.model)
                 .then_some(())
                 .ok_or_else(|| LOCAL_MODEL_MISSING.to_string());
         }
@@ -1505,7 +1524,7 @@ impl PiAuthManager {
             if models.is_empty() {
                 return Err(LOCAL_MODEL_MISSING.to_string());
             }
-            return Ok(models.into_iter().map(|id| (id, false)).collect());
+            return Ok(models);
         }
         let key = key_override
             .map(str::trim)

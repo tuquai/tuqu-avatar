@@ -170,7 +170,7 @@ impl Llm {
             ways.push(Way {
                 via: Via::Pi,
                 label: format!("Pi（{name} · {}）", pi.model),
-                vision: spec.is_some_and(|spec| spec.vision),
+                vision: spec.is_some_and(|spec| self.pi_auth.model_has_vision(spec, &pi.model)),
                 ready,
             });
         }
