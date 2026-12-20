@@ -1,11 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import http from "node:http";
+import zlib from "node:zlib";
+
 import {
   DEFAULT_SEARXNG_URL,
   MAX_RESULTS,
+  READ_CHARS,
   buildSearchUrl,
+  executeWebRead,
   executeWebSearch,
+  formatResultsText,
+  htmlToText,
+  isPublicAddress,
   normalizeResults,
   resolveSearxngUrl,
 } from "../pi_extensions/web-search.ts";
@@ -86,6 +94,130 @@ test("web-search normalizes missing fields and handles HTTP errors", async () =>
   });
   assert.equal(errRes.isError, true);
   assert.match(errRes.content[0].text, /503/);
+});
+
+test("web-search asks for Chinese results by default and passes the model's filters", () => {
+  const plain = buildSearchUrl(undefined, "大阪 天气", {}, {});
+  assert.equal(plain.searchParams.get("language"), "zh-CN");
+  assert.equal(plain.searchParams.get("categories"), null);
+  assert.equal(plain.searchParams.get("time_range"), null);
+
+  const news = buildSearchUrl(undefined, "科技", { language: "ja", category: "news", time_range: "day" }, {});
+  assert.equal(news.searchParams.get("language"), "ja");
+  assert.equal(news.searchParams.get("categories"), "news");
+  assert.equal(news.searchParams.get("time_range"), "day");
+
+  assert.equal(buildSearchUrl(undefined, "x", {}, { SEARXNG_LANGUAGE: "en" }).searchParams.get("language"), "en");
+  const junk = buildSearchUrl(undefined, "x", { language: "zh&q=evil", category: "files", time_range: "decade" }, {});
+  assert.equal(junk.searchParams.get("q"), "x");
+  assert.equal(junk.searchParams.get("language"), null);
+  assert.equal(junk.searchParams.get("categories"), null);
+  assert.equal(junk.searchParams.get("time_range"), null);
+});
+
+test("web-search shows the publish date when the engine gives one", () => {
+  const items = normalizeResults([
+    { title: "A", url: "https://a.test", content: "a", publishedDate: "2026-12-20T03:00:00" },
+    { title: "B", url: "https://b.test", content: "b", publishedDate: null },
+  ]);
+  assert.equal(items[0].published, "2026-12-20T03:00:00");
+  assert.equal(items[1].published, undefined);
+  assert.match(formatResultsText(items), /发布时间：2026-12-20T03:00:00/);
+});
+
+test("web-read only connects to public internet addresses", () => {
+  for (const ip of ["8.8.8.8", "1.1.1.1", "2606:4700:4700::1111", "::ffff:8.8.8.8"]) {
+    assert.equal(isPublicAddress(ip), true, ip);
+  }
+  for (const ip of [
+    "127.0.0.1", "10.0.0.1", "172.16.5.4", "192.168.1.21", "169.254.169.254", "100.101.102.103",
+    "0.0.0.0", "224.0.0.1", "198.18.0.1", "::1", "::", "fe80::1", "fd7a:115c:a1e0::1", "fc00::1",
+    "::ffff:127.0.0.1", "::ffff:7f00:1", "64:ff9b::10.0.0.1", "localhost", "",
+  ]) {
+    assert.equal(isPublicAddress(ip), false, ip);
+  }
+});
+
+test("web-read turns html into readable text without scripts or tags", () => {
+  const { title, text } = htmlToText(
+    "<html><head><title>大阪 &amp; 天气</title><style>p{}</style></head><body><nav>菜单</nav>" +
+      "<script>var x = '<p>no</p>';</script><p>明天&nbsp;晴</p><table><tr><td>最高</td><td>13℃</td></tr></table>" +
+      "<!-- hidden --><div>降水&#27010;率 10%</div></body></html>",
+  );
+  assert.equal(title, "大阪 & 天气");
+  assert.equal(text, "菜单\n明天 晴\n最高 13℃\n降水概率 10%");
+});
+
+function serve(handler) {
+  return new Promise((resolve) => {
+    const server = http.createServer(handler);
+    server.listen(0, "127.0.0.1", () => resolve(server));
+  });
+}
+
+test("web-read refuses this machine and the LAN, also through a redirect", async () => {
+  let hits = 0;
+  const server = await serve((req, res) => {
+    hits++;
+    res.writeHead(302, { location: "http://10.0.0.1/admin" }).end();
+  });
+  const { port } = server.address();
+  try {
+    const local = await executeWebRead(`http://127.0.0.1:${port}/`);
+    assert.equal(local.isError, true);
+    assert.match(local.content[0].text, /not a public internet address/);
+    const named = await executeWebRead(`http://localhost:${port}/`);
+    assert.equal(named.isError, true);
+    assert.equal(hits, 0, "nothing local was contacted");
+
+    // Allowing only this test server: its redirect into the LAN is still refused.
+    const redirected = await executeWebRead(`http://127.0.0.1:${port}/`, { allowed: (ip) => ip === "127.0.0.1" });
+    assert.equal(redirected.isError, true);
+    assert.match(redirected.content[0].text, /10\.0\.0\.1 is not a public internet address/);
+    assert.equal(hits, 1);
+
+    for (const bad of ["file:///etc/passwd", "ftp://example.com/", "not a url", "http://user:pw@example.com/"]) {
+      assert.equal((await executeWebRead(bad)).isError, true, bad);
+    }
+  } finally {
+    server.close();
+  }
+});
+
+test("web-read follows redirects, decodes gzip and charsets, and pages long text", async () => {
+  const long = "天气".repeat(READ_CHARS);
+  const server = await serve((req, res) => {
+    if (req.url === "/old") return res.writeHead(301, { location: "/page" }).end();
+    if (req.url === "/page") {
+      const html = Buffer.from(`<html><head><meta charset="utf-8"><title>页面</title></head><body><p>${long}</p></body></html>`);
+      return res.writeHead(200, { "content-type": "text/html", "content-encoding": "gzip" }).end(zlib.gzipSync(html));
+    }
+    if (req.url === "/sjis") {
+      // "晴れ" in Shift_JIS
+      return res.writeHead(200, { "content-type": "text/html; charset=shift_jis" }).end(Buffer.from([0x90, 0xb0, 0x82, 0xea]));
+    }
+    if (req.url === "/image") return res.writeHead(200, { "content-type": "image/png" }).end("png");
+    res.writeHead(404).end();
+  });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const allowed = () => true;
+  try {
+    const first = await executeWebRead(`${base}/old`, { allowed });
+    assert.equal(first.isError, undefined, first.content[0].text);
+    assert.equal(first.details.url, `${base}/page`);
+    assert.equal(first.details.title, "页面");
+    assert.equal(first.details.length, long.length);
+    assert.match(first.content[0].text, new RegExp(`offset=${READ_CHARS}`));
+    const second = await executeWebRead(`${base}/page`, { allowed, offset: READ_CHARS });
+    assert.match(second.content[0].text, new RegExp(`第 ${READ_CHARS + 1}-${long.length} 字`));
+    assert.doesNotMatch(second.content[0].text, /offset=/);
+
+    assert.match((await executeWebRead(`${base}/sjis`, { allowed })).content[0].text, /晴れ/);
+    assert.match((await executeWebRead(`${base}/image`, { allowed })).content[0].text, /not a web page/);
+    assert.match((await executeWebRead(`${base}/missing`, { allowed })).content[0].text, /HTTP 404/);
+  } finally {
+    server.close();
+  }
 });
 
 test("tool-guard hard-blocks all blacklisted commands without calling confirm", async () => {

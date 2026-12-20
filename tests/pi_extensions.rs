@@ -516,7 +516,7 @@ async fn pi_170_web_search_reads_searxng_url_and_caps_at_six_results() {
             .iter()
             .filter_map(|tool| tool["function"]["name"].as_str())
             .collect();
-        assert_eq!(advertised, HashSet::from(["read", "bash", "web_search"]));
+        assert_eq!(advertised, HashSet::from(["read", "bash", "web_search", "web_read"]));
     }
     assert_eq!(res.tools.len(), 1);
     assert_eq!(res.tools[0].tool_name, "web_search");

@@ -148,7 +148,7 @@ async fn routed_reply(state: &AppState, messages: &[Value]) -> Result<String, St
 
 // Only the public comment goes to the search job: keep the persona and OBS pairing data out of
 // it. It goes the way the owner chose for 联网搜索 (llm_run): on Pi a task whose only tool is
-// web_search, on the API the provider's own search. Never the owner's agent or its tools.
+// web tools (search, then read public pages), on the API the provider's own search. Never the owner's agent or its tools.
 // Returns what the reply model gets: the comment, with the material found when there is some.
 async fn search_context(state: &AppState, comment: &str, query: &str) -> String {
     let timeout = std::env::var("LLM_WEB_SEARCH_TIMEOUT")
@@ -159,7 +159,8 @@ async fn search_context(state: &AppState, comment: &str, query: &str) -> String 
     let query = if query.is_empty() { comment } else { query };
     let ask_search = state.llm().instruction("live", "search", SEARCH_ASK);
     let input = [
-        json!({"role":"user","content":format!("{ask_search}\n\n观众评论：{comment}\n搜索关键词：{query}")}),
+        json!({"role":"user","content":format!("{ask_search}\n{}\n\n观众评论：{comment}\n搜索关键词：{query}",
+            crate::services::chat::now_note())}),
     ];
     let ask = Ask {
         job: Job::Search,

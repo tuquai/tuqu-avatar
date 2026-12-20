@@ -18,8 +18,11 @@ pub const TOOL_GUARD_EXTENSION: &str = "tool-guard.ts";
 /// Default SearXNG JSON endpoint used by `web-search.ts` when `SEARXNG_URL` is unset.
 pub const DEFAULT_SEARXNG_URL: &str = "http://127.0.0.1:18088/search?format=json";
 
+/// Web tools registered by `web-search.ts`: search, then read the public pages it finds.
+pub const WEB_TOOLS: [&str; 2] = ["web_search", "web_read"];
+
 /// Active tool names exposed to the Pi owner model.
-pub const OWNER_TOOLS: [&str; 3] = ["read", "bash", "web_search"];
+pub const OWNER_TOOLS: [&str; 4] = ["read", "bash", "web_search", "web_read"];
 
 /// Return the repository's `pi_extensions/` directory.
 pub fn extensions_dir() -> PathBuf {

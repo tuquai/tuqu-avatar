@@ -1033,7 +1033,7 @@ async fn real_pi_tool_permissions_enable_disable_and_independent_toggles() {
             .flatten()
             .filter_map(|t| t["function"]["name"].as_str())
             .collect();
-        assert_eq!(advertised, HashSet::from(["web_search"]));
+        assert_eq!(advertised, HashSet::from(["web_search", "web_read"]));
     }
 
     // 1b. bash OFF -> model attempts to call bash, server REJECTS execution!

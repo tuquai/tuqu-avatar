@@ -264,7 +264,27 @@ pub fn live_format_rules(state: &AppState, session: &AvatarSession) -> String {
     let mut format_rules = speech_rules(state, session, pi, false,
         &session_moods(state, session), &session_action_tags(state, session));
     push_catchphrases(&mut format_rules, state, session);
+    format_rules.push('\n');
+    format_rules.push_str(&now_note());
     format_rules
+}
+
+/// The current date, weekday and time on this machine, for one turn: without it the model cannot
+/// tell what "today", "tomorrow" or "the latest news" means, nor how old a search result is.
+pub(crate) fn now_note() -> String {
+    time_note(chrono::Local::now().fixed_offset())
+}
+
+fn time_note(now: chrono::DateTime<chrono::FixedOffset>) -> String {
+    use chrono::Datelike;
+    const WEEKDAYS: [&str; 7] = ["一", "二", "三", "四", "五", "六", "日"];
+    let weekday = WEEKDAYS[now.weekday().num_days_from_monday() as usize];
+    format!(
+        "（现在是{}，星期{weekday}，{}，时区 UTC{}。说到今天、明天、最近，或判断消息新不新时，以这个时间为准。）",
+        now.format("%Y年%-m月%-d日"),
+        now.format("%H:%M"),
+        now.format("%:z"),
+    )
 }
 
 /// The host's catchphrases (data::host_lines), for its own persona only: a role has its own voice.
@@ -857,8 +877,9 @@ pub async fn run_llm_turn(
     if is_cancelled(&session, talk_gen, &opts.observation_cancel) {
         return None;
     }
+    let now = now_note();
     let pi_prompt = format!(
-        "{}\n\n【回复格式要求】\n{format_rules}",
+        "{}\n\n【回复格式要求】\n{format_rules}\n{now}",
         extract_prompt_text(&user_content, &user_message)
     );
     let mut messages = vec![json!({ "role": "system", "content": sys_prompt })];
@@ -868,7 +889,9 @@ pub async fn run_llm_turn(
             messages.push(m.clone());
         }
     }
-    messages.push(json!({ "role": "user", "content": user_content }));
+    // The time goes with this turn, not the system prompt: a prompt that changes every minute
+    // would defeat the provider's prompt cache.
+    messages.push(json!({ "role": "user", "content": with_note(user_content, &now) }));
 
     let tools = if link_owner || opts.spontaneous || owner_model.is_some() {
         Vec::new()
@@ -1398,6 +1421,18 @@ pub(crate) fn host_pi_agent_name(session: &AvatarSession) -> String {
     "host-default".to_string()
 }
 
+/// `content` (a text, or parts with pictures) with `note` added as its last line.
+fn with_note(content: Value, note: &str) -> Value {
+    match content {
+        Value::String(text) => json!(format!("{text}\n{note}")),
+        Value::Array(mut parts) => {
+            parts.push(json!({ "type": "text", "text": format!("\n{note}") }));
+            Value::Array(parts)
+        }
+        other => other,
+    }
+}
+
 fn extract_prompt_text(user_content: &Value, fallback: &str) -> String {
     match user_content {
         Value::String(s) => s.clone(),
@@ -1637,4 +1672,26 @@ pub fn ensure_idle_chat_started(state: Arc<AppState>, session: Arc<AvatarSession
             let _ = run_llm_turn(state.clone(), session.clone(), prompt, opts).await;
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{time_note, with_note};
+    use serde_json::json;
+
+    #[test]
+    fn the_time_note_names_the_date_weekday_time_and_zone() {
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-20T15:07:00+09:00").unwrap();
+        let note = time_note(now);
+        assert!(note.contains("现在是2026年12月20日，星期日，15:07，时区 UTC+09:00"), "{note}");
+        let monday = chrono::DateTime::parse_from_rfc3339("2026-12-21T00:00:00+08:00").unwrap();
+        assert!(time_note(monday).contains("星期一"));
+    }
+
+    #[test]
+    fn the_note_ends_a_text_or_a_message_with_pictures() {
+        assert_eq!(with_note(json!("你好"), "（时间）"), json!("你好\n（时间）"));
+        let parts = with_note(json!([{"type":"text","text":"看图"},{"type":"image_url"}]), "（时间）");
+        assert_eq!(parts[2], json!({"type":"text","text":"\n（时间）"}));
+    }
 }

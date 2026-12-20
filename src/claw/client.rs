@@ -52,8 +52,8 @@ pub fn task_agent(role: &str) -> String {
     format!("{TASK_PREFIX}{role}")
 }
 
-/// The task role that looks things up: it gets the `web_search` tool (SearXNG,
-/// pi_extensions/web-search.ts) and nothing else.
+/// The task role that looks things up: it gets the web tools (SearXNG search and public page
+/// reading, pi_extensions/web-search.ts) and nothing else.
 pub const SEARCH_TASK_ROLE: &str = "search";
 
 /// Makes `config` a task role: its own system prompt, no tools, extensions, MCP or context
@@ -71,7 +71,7 @@ fn prepare_task_prompt(config: &mut PiRoleConfig, system: &str) -> Result<(), Pi
     config.system_prompt_path = Some(prompt);
     config.system_prompt_mode = SystemPromptMode::Replace;
     if config.name == task_agent(SEARCH_TASK_ROLE) {
-        config.tools = Some(vec!["web_search".to_string()]);
+        config.tools = Some(pi_extensions::WEB_TOOLS.map(str::to_owned).to_vec());
         config.extensions = vec![pi_extensions::web_search_path()];
     } else {
         config.tools = Some(Vec::new());

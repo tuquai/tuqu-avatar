@@ -850,7 +850,7 @@ fn pi_tools_settings_maps_to_expected_tool_names_and_extensions() {
     );
 
     let defaults = store.pi(None);
-    assert_eq!(defaults.tools.enabled_tool_names(), vec!["web_search"]);
+    assert_eq!(defaults.tools.enabled_tool_names(), vec!["web_search", "web_read"]);
     assert_eq!(
         pi_extensions::extensions_for_tools(defaults.tools.web_search, defaults.tools.bash),
         vec![pi_extensions::web_search_path()]

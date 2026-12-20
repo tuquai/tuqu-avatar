@@ -233,7 +233,7 @@ pub const PI_TOOL_SPECS: &[PiToolSpec] = &[
     PiToolSpec {
         id: "web_search",
         name: "网络搜索",
-        hint: "允许 Pi 通过 SearXNG 搜索实时网络信息。",
+        hint: "允许 Pi 通过 SearXNG 搜索实时网络信息，并打开搜到的公网网页读正文（不能访问内网和本机）。",
         dangerous: false,
     },
     PiToolSpec {
@@ -309,7 +309,9 @@ impl PiToolsSettings {
             out.push("write".to_string());
         }
         if self.web_search {
+            // web_read opens what web_search finds: one switch, the same extension.
             out.push("web_search".to_string());
+            out.push("web_read".to_string());
         }
         out
     }
