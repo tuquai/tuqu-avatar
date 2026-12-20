@@ -323,6 +323,8 @@ pre { margin: 12px 0 0; padding: 12px; background: var(--panel-2); border: 1px s
     </div>
     <p class="hint" id="liveState" role="status"></p>
     <p class="hint" id="liveLast"></p>
+    <p class="hint" id="liveTiming" hidden></p>
+    <p class="hint" id="obsDelay" hidden></p>
     <ol class="steps">
       <li>互动作用于 OBS 里的主播，不用打开预览页。直播时保持这个页面打开，只开一个，否则主播会回复两次。</li>
       <li>本机试播间和公网直播间的弹幕、礼物由试播间自己转给主播，不需要在这里开启。</li>
@@ -425,6 +427,27 @@ if (saved) {
 }
 function pill(el, text, kind = '') { el.textContent = text; el.className = 'pill' + (kind ? ' ' + kind : ''); }
 
+// Read the profile only. The viewer's player and platform can add more delay.
+async function checkObsDelay() {
+  const socket = obs.ws, el = $('obsDelay');
+  const read = async parameterName => (await obs.call('GetProfileParameter', {
+    parameterCategory: 'Output', parameterName,
+  })).parameterValue;
+  try {
+    const enabled = await read('DelayEnable');
+    const on = /^(true|1)$/i.test(enabled);
+    const seconds = on ? Number(await read('DelaySec')) : 0;
+    if (socket !== obs.ws) return;
+    if (on) msg(el, `OBS 已开启推流延迟${seconds > 0 ? '，设置为 ' + seconds + ' 秒' : ''}。可在「设置 → 高级 → 推流延迟」检查。`, 'warn');
+    else if (/^(false|0)$/i.test(enabled)) msg(el, 'OBS 未开启额外的推流延迟。');
+    else msg(el, '请在 OBS「设置 → 高级」核对推流延迟。');
+  } catch {
+    if (socket !== obs.ws) return;
+    msg(el, '未能读取 OBS 推流延迟，请在 OBS「设置 → 高级」核对。');
+  }
+  el.hidden = false;
+}
+
 // auto: reconnecting by itself when the page opens; the stream in OBS goes on either way.
 async function connectObs(auto = false) {
   const url = $('obsUrl').value.trim(), password = $('obsPass').value;
@@ -439,6 +462,7 @@ async function connectObs(auto = false) {
     const video = await obs.call('GetVideoSettings');
     canvas = { width: video.baseWidth, height: video.baseHeight };
     msg($('obsMsg'), `已连接。OBS 现在的画布是 ${canvas.width}×${canvas.height}。`, 'good');
+    checkObsDelay();
     pollStatus();
   } catch (e) {
     if (auto && !password) {
@@ -896,7 +920,7 @@ async function goLive({ name, server, key, o, hint, start }) {
 }
 
 // ---- dock: stream status
-function stopPolling() { clearTimeout(statusTimer); statusTimer = null; lastBytes = null; showStatus(null); }
+function stopPolling() { clearTimeout(statusTimer); statusTimer = null; lastBytes = null; $('obsDelay').hidden = true; showStatus(null); }
 function clock(ms) {
   const s = Math.floor(ms / 1000);
   return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map((n) => String(n).padStart(2, '0')).join(':');
@@ -951,6 +975,7 @@ async function watchObsSession() {
     const d = await (await fetch('/api/admin/sessions', { cache: 'no-store', signal: AbortSignal.timeout(5000) })).json();
     const ours = obsPair ? (d.data?.sessions || []).filter((s) => s.obs_pair === obsPair) : [];
     if (ours.length === 1) {
+      if (ours[0].speaking) live.speaking?.(ours[0].sessionid);
       const p = personas[ours[0].avatar_id] || {};
       next = { sessionid: ours[0].sessionid, pair: obsPair, avatar: ours[0].avatar_id, name: p.name || ours[0].avatar_id,
         persona: p.system_prompt || '', tts: p.voice_id ? { voice_id: p.voice_id } : undefined };

@@ -22,6 +22,8 @@ function mockObs() {
   const handlers = {
     GetVersion: () => ({ obsVersion: '31.0.2', obsWebSocketVersion: '5.5.4' }),
     GetVideoSettings: () => ({ ...obs.video, fpsNumerator: 60, fpsDenominator: 1 }),
+    GetProfileParameter: d => ({ parameterValue: d.parameterCategory === 'Output'
+      ? { DelayEnable: 'true', DelaySec: '30' }[d.parameterName] : null }),
     SetVideoSettings: (d) => { if (obs.streaming) throw [500, 'output active']; Object.assign(obs.video, d); },
     GetStreamStatus: () => ({ outputActive: obs.streaming, outputReconnecting: false, outputDuration: 61000,
       outputBytes: 1000000, outputSkippedFrames: 0, outputTotalFrames: 1830 }),
@@ -216,6 +218,9 @@ function mockObs() {
     await page.click('#btnObs');
     await page.waitForFunction(() => document.getElementById('obsPill').textContent === 'OBS 31.0.2');
     assert.match(await page.locator('#obsMsg').textContent(), /1920×1080/);
+    await page.waitForSelector('#obsDelay:visible');
+    assert.match(await page.textContent('#obsDelay'), /推流延迟.*30 秒/);
+    assert.ok(!obs.calls.includes('SetProfileParameter'));
     console.log('PASS connects with the password and reads the canvas');
 
     // 2b. a refresh reconnects by itself, the password not remembered: it lasts for this tab

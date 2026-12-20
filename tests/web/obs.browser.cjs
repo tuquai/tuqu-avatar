@@ -26,6 +26,7 @@ const status = {
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
     let sessions = [];
+    let finishSpeech;
     const calls = [];
     await page.route(base + '/**', async (route) => {
       const url = new URL(route.request().url());
@@ -38,6 +39,11 @@ const status = {
       if (p === '/api/console/live-event') {
         calls.push(route.request().postDataJSON());
         const { event } = route.request().postDataJSON();
+        if (event.platform === 'x') {
+          sessions[1].speaking = true;
+          await new Promise(resolve => { finishSpeech = resolve; });
+          sessions[1].speaking = false;
+        }
         const first = event.kind === 'chat' && event.text.endsWith('？') ? '小雨这个问题我查一下。' : null;
         return route.fulfill({ json: { code: 0, data: { result: 'spoken', text: '示例回复', first } } });
       }
@@ -145,7 +151,13 @@ const status = {
     await page.routeWebSocket('wss://io.socialstream.ninja/join/AbC123x/4', (peer) => { ssn = peer; });
     await pick('ssn');
     await page.fill('#ssnSession', 'AbC123x');
+    // A background tab can receive socket messages while interval callbacks are suspended.
+    await page.evaluate(() => {
+      window.originalInterval = window.setInterval;
+      window.setInterval = () => 0;
+    });
     await page.click('#liveStart');
+    await page.evaluate(() => { window.setInterval = window.originalInterval; });
     await page.waitForFunction(() => document.querySelector('#liveState').textContent.includes('已连接 Social Stream Ninja'));
     assert.match(await page.textContent('#liveState'), /等待.*新消息/);
     ssn.send(JSON.stringify({ chatname: 'Test', chatmessage: 'sample', type: 'youtube', meta: { testMessage: true } }));
@@ -158,9 +170,16 @@ const status = {
     assert.match(await page.textContent('#liveState'), /X.*1 条/);
     await page.check('#liveReply');
     ssn.send(JSON.stringify({ chatname: 'X viewer', chatmessage: '新消息', type: 'x', id: 76 }));
+    await page.waitForFunction(() => document.querySelector('#liveTiming').textContent.includes('检测到发声'));
+    finishSpeech();
+    await page.waitForFunction(() => document.querySelector('#liveLast').textContent.includes('新消息 →'));
     event = await nextCall(5);
     assert.deepEqual([event.platform, event.text], ['x', '新消息']);
     assert.match(await page.textContent('#liveState'), /X.*2 条/);
+    assert.match(await page.textContent('#liveTiming'), /排队.*秒.*回复.*秒/);
+    await ssn.close();
+    await page.waitForFunction(() => document.querySelector('#liveState').textContent.includes('重连 1 次'), null, { timeout: 3000 });
+    assert.match(await page.textContent('#liveState'), /X 2 条/);
     ssn.send(JSON.stringify({ chatname: 'Mia', chatmessage: 'hello <b>there</b>', type: 'youtube', id: 77, userid: 'm' }));
     event = await nextCall(6);
     assert.deepEqual([event.platform, event.text], ['youtube', 'hello there']);

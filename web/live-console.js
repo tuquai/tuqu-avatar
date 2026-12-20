@@ -11,6 +11,18 @@ const LiveConsole = { mount(ctx) {
   let active = false, connection = null, reconnect, timer, inFlight, nextAt = 0;
   let source = LiveEvents.readSource(localStorage);
   let target = null;
+  let ssn, timing;
+  const seconds = ms => (ms / 1000).toFixed(1) + ' 秒';
+  function showTiming(end) {
+    const el = $('liveTiming');
+    if (!el || !timing) return;
+    const { received, sent, speaking } = timing;
+    const clock = new Date(received).toTimeString().slice(0, 8);
+    el.hidden = false;
+    el.textContent = `${clock} 收到 · 排队 ${seconds(sent - received)}`
+      + (speaking ? ` · 收到后 ${seconds(speaking - received)} 检测到发声` : '')
+      + (end ? ` · 回复请求 ${seconds(end - sent)}（含播放，不含平台推流延迟）` : ' · 正在回复…');
+  }
 
   function render() {
     target = ctx.target();
@@ -27,8 +39,11 @@ const LiveConsole = { mount(ctx) {
     else if (!active) report(`OBS 里是 ${target.name}。模拟送礼会让主播真实出声，请在推流前测试。`);
   }
 
-  async function respond(event, test = false) {
+  async function respond(item, test = false) {
+    const { receivedAt = Date.now(), ...event } = item;
     const to = target, controller = new AbortController();
+    timing = { received: receivedAt, sent: Date.now(), sessionid: to.sessionid };
+    showTiming();
     inFlight = controller;
     $('liveTest').disabled = true;
     const gift = event.kind === 'gift';
@@ -44,7 +59,7 @@ const LiveConsole = { mount(ctx) {
       if (controller.signal.aborted || to.sessionid !== target?.sessionid) return;
       if (r.code !== 0) throw new Error(r.msg || '回复失败');
       if (r.data.result === 'busy') {
-        if (!test) inbox.items.unshift(event);
+        if (!test) inbox.items.unshift(item);
         $('liveLast').textContent = '主播正忙，' + (test ? '请稍后测试' : '稍后重试');
         return;
       }
@@ -56,14 +71,37 @@ const LiveConsole = { mount(ctx) {
     } catch (e) {
       if (!controller.signal.aborted) $('liveLast').textContent = '互动失败：' + e.message;
     } finally {
+      if (!controller.signal.aborted) showTiming(Date.now());
+      else if ($('liveTiming')) $('liveTiming').hidden = true;
+      timing = null;
       inFlight = null;
       nextAt = Date.now() + 1600;
       $('liveTest').disabled = active || !target;
+      if (active && source.kind === 'ssn') drain();
+    }
+  }
+
+  function drain() {
+    if (!active || !target || inFlight || !inbox.items.length) return;
+    const wait = nextAt - Date.now();
+    if (wait > 0) {
+      if (source.kind === 'ssn') {
+        clearTimeout(timer);
+        timer = setTimeout(drain, wait);
+      }
+      return;
+    }
+    let event;
+    while ((event = inbox.take())) {
+      if (enabled(event.kind)) return respond(event);
     }
   }
 
   function receive(event) {
-    if (event && active && target && enabled(event.kind)) inbox.add(event);
+    if (!event || !active || !target || !enabled(event.kind)) return;
+    inbox.add({ ...event, receivedAt: Date.now() });
+    // Background tabs can throttle repeating timers past a comment's entire lifetime.
+    if (source.kind === 'ssn') drain();
   }
 
   // Each source connects, says how it is doing, and calls back when it drops (to retry in 5 s).
@@ -105,18 +143,20 @@ const LiveConsole = { mount(ctx) {
     ssn(onDrop) {
       report('正在连接 Social Stream Ninja…');
       const ws = new WebSocket('wss://io.socialstream.ninja/join/' + encodeURIComponent(source.session) + '/4');
-      let received = 0, fromX = 0, tested = false;
       function status() {
+        const { received, fromX, tested, opens } = ssn;
         let state = received
           ? `Social Stream Ninja 已收到 ${received} 条消息，其中 X ${fromX} 条。`
           : '已连接 Social Stream Ninja 转发服务器，等待新消息。';
         if (tested) state += '已收到测试消息，转发正常。';
+        if (opens > 1) state += `已重连 ${opens - 1} 次。`;
         if (!target) state += '等待 OBS 里的主播重新连上。';
         if (!enabled('chat')) state += '自动回弹幕已关闭。';
         if (!enabled('gift')) state += '自动谢礼物已关闭。';
         report(state);
       }
       ws.onopen = () => {
+        ssn.opens++;
         status();
         $('liveReply').onchange = $('liveThanks').onchange = status;
       };
@@ -124,14 +164,14 @@ const LiveConsole = { mount(ctx) {
         let packet;
         try { packet = JSON.parse(data); } catch { return; }
         if (packet?.meta?.testMessage === true) {
-          tested = true;
+          ssn.tested = true;
           status();
           return;
         }
         const event = LiveEvents.fromSsn(packet);
         if (!event) return;
-        received++;
-        if (event.platform === 'x' || event.platform === 'twitter') fromX++;
+        ssn.received++;
+        if (event.platform === 'x' || event.platform === 'twitter') ssn.fromX++;
         status();
         receive(event);
       };
@@ -159,6 +199,11 @@ const LiveConsole = { mount(ctx) {
     const onDrop = reason => {
       connection = null;
       if (!active) return;
+      if (source.kind === 'ssn' && Date.now() - ssn.lastRetry > 10000) {
+        ssn.lastRetry = Date.now();
+        connect();
+        return;
+      }
       report(reason + '，5 秒后重试。');
       reconnect = setTimeout(connect, 5000);
     };
@@ -186,13 +231,11 @@ const LiveConsole = { mount(ctx) {
     if (active) return stop();
     if (!target || !source) return;
     active = true;
+    nextAt = 0;
+    ssn = { received: 0, fromX: 0, opens: 0, lastRetry: 0, tested: false };
     render();
     connect();
-    timer = setInterval(() => {
-      if (!target || inFlight || Date.now() < nextAt) return;
-      const event = inbox.take();
-      if (event && enabled(event.kind)) respond(event);
-    }, 500);
+    if (source.kind !== 'ssn') timer = setInterval(drain, 500);
   };
   $('liveTest').onclick = () => {
     if (!active && target && !inFlight) respond({ kind: 'gift', name: '小海星', gift: '玫瑰', count: 3 }, true);
@@ -200,6 +243,12 @@ const LiveConsole = { mount(ctx) {
   addEventListener('pagehide', () => stop());
   render();
   return {
+    // The regular OBS poll samples playback. This timestamp is later than the first audio frame.
+    speaking(sessionid) {
+      if (timing?.sessionid !== sessionid || timing.speaking) return;
+      timing.speaking = Date.now();
+      showTiming();
+    },
     // the OBS session appeared, went or changed
     targetChanged: render,
     sourceChanged() {
