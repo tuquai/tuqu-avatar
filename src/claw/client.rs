@@ -18,7 +18,7 @@ use crate::data::settings::{SettingsStore, pi_provider_spec};
 use super::{
     pi_auth::{self, PiAuthManager},
     pi_client::{
-        AskResult, ExtensionUiHandler, PiError, PiImage, PiRoleConfig, PiRolePool,
+        AskResult, ExtensionUiHandler, PiError, PiImage, PiProgress, PiRoleConfig, PiRolePool,
         PiRolePoolConfig, SystemPromptMode,
     },
     pi_extensions, pi_workspace,
@@ -492,8 +492,10 @@ impl PiHarness {
         timeout: Duration,
         text: &UnboundedSender<String>,
     ) -> Result<Option<AskResult>, NotRunning> {
-        self.ask(model, prompt, tools, timeout, |chunk| {
-            if !chunk.is_empty() {
+        self.ask(model, prompt, tools, timeout, |progress| {
+            if let PiProgress::Text(chunk) = progress
+                && !chunk.is_empty()
+            {
                 let _ = text.send(chunk.to_owned());
             }
         })
@@ -511,7 +513,8 @@ impl PiHarness {
         self.ask_host(agent, profile, prompt, timeout, |_| {}).await
     }
 
-    /// Stream a host dialogue turn through the Pi role pipeline.
+    /// Stream a host dialogue turn through the Pi role pipeline: its text to `text`, and the
+    /// name of each tool it starts to `tool_starts`.
     pub(crate) async fn stream_host(
         &self,
         agent: &str,
@@ -519,11 +522,18 @@ impl PiHarness {
         prompt: &str,
         timeout: Duration,
         text: &UnboundedSender<String>,
+        tool_starts: Option<&UnboundedSender<String>>,
     ) -> Result<HostPiOutcome, NotRunning> {
-        self.ask_host(agent, profile, prompt, timeout, |chunk| {
-            if !chunk.is_empty() {
+        self.ask_host(agent, profile, prompt, timeout, |progress| match progress {
+            PiProgress::Text(chunk) if !chunk.is_empty() => {
                 let _ = text.send(chunk.to_owned());
             }
+            PiProgress::ToolStart(name) => {
+                if let Some(tx) = tool_starts {
+                    let _ = tx.send(name.to_owned());
+                }
+            }
+            PiProgress::Text(_) => {}
         })
         .await
     }
@@ -534,14 +544,14 @@ impl PiHarness {
         prompt: &str,
         tools: Option<&[Value]>,
         timeout: Duration,
-        on_text: impl FnMut(&str) + Send,
+        on_progress: impl FnMut(PiProgress<'_>) + Send,
     ) -> Result<Option<AskResult>, NotRunning> {
         let Some(agent) = self.agent(model, tools) else {
             return Ok(None);
         };
         let reason = match self
             .pool
-            .ask_with_text(agent, prompt, Some(timeout), on_text)
+            .ask_with_progress(agent, prompt, Some(timeout), on_progress)
             .await
         {
             Ok(reply) if reply.aborted => "Pi turn was aborted".into(),
@@ -601,7 +611,7 @@ impl PiHarness {
         profile: &HostProfile<'_>,
         prompt: &str,
         timeout: Duration,
-        on_text: impl FnMut(&str) + Send,
+        on_progress: impl FnMut(PiProgress<'_>) + Send,
     ) -> Result<HostPiOutcome, NotRunning> {
         if let Err(err) = workspace::validate_agent_name(agent) {
             let reason = err.to_string();
@@ -642,7 +652,7 @@ impl PiHarness {
         }
         let raw_reason = match self
             .pool
-            .ask_with_text(agent, prompt, Some(timeout), on_text)
+            .ask_with_progress(agent, prompt, Some(timeout), on_progress)
             .await
         {
             Ok(reply) if reply.aborted => "Pi turn was aborted".into(),

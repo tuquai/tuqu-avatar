@@ -292,6 +292,35 @@ def handle_prompt(req_id: str | None, message: str) -> bool:
         write_frame({"type": "agent_settled", "aborted": False})
         return True
 
+    if message in ("slow_tools", "endless_tools"):
+        # a turn that looks things up for longer than its own timeout (tests/pi_client.rs):
+        # slow_tools starts one tool after 0.6 s and answers 0.9 s later; endless_tools starts one
+        # every 0.3 s and never answers
+        delay = 0.6 if message == "slow_tools" else 0.3
+        call = 0
+        while True:
+            time.sleep(delay)
+            call += 1
+            write_frame(
+                {
+                    "type": "tool_execution_start",
+                    "toolCallId": f"call_{call}",
+                    "toolName": "web_search",
+                    "args": {"query": "slow"},
+                }
+            )
+            if message == "slow_tools":
+                time.sleep(0.9)
+                break
+        write_frame(
+            {
+                "type": "message_end",
+                "message": {"role": "assistant", "content": [{"type": "text", "text": "slow done"}]},
+            }
+        )
+        write_frame({"type": "agent_settled", "aborted": False})
+        return True
+
     if message == "tools":
         write_frame(
             {

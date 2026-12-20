@@ -1054,6 +1054,9 @@ pub async fn run_llm_turn(
 
         if let Some(err) = llm_err {
             if spoken.is_empty() {
+                if pi_host_agent.is_some() && !is_cancelled(&session, talk_gen, &opts.observation_cancel) {
+                    reply.speak_aside(failure_line(reply.held).to_owned());
+                }
                 session.send_msg(
                     json!({
                         "status": "error",
@@ -1198,6 +1201,8 @@ struct Written {
     user_cue: String,
     first_sent: bool,
     max_spoken_chars: Option<usize>,
+    /// a holding line was said while a web lookup ran (`tool_started`)
+    held: bool,
 }
 
 impl Written {
@@ -1229,7 +1234,24 @@ impl Written {
             user_cue,
             first_sent: false,
             max_spoken_chars,
+            held: false,
         }
+    }
+
+    /// A tool starts. The turn's first web lookup says `hold` ("我查一下") first when the model
+    /// has written nothing yet, so a search that takes a while does not leave the host silent.
+    /// The line is not part of the reply: it is neither remembered nor counted as an answer.
+    fn tool_started(&mut self, tool: &str, hold: impl FnOnce() -> String) {
+        if self.held || self.fed || !crate::claw::pi_extensions::WEB_TOOLS.contains(&tool) {
+            return;
+        }
+        self.held = true;
+        self.speak_aside(hold());
+    }
+
+    /// Says `text` as it is, outside the reply.
+    fn speak_aside(&self, text: String) {
+        let _ = self.sentences.send(ReadLine { text, actions: Vec::new(), mood: None, pause: None });
     }
 
     fn strip_unplayable_tags(&self, text: &str) -> String {
@@ -1363,7 +1385,10 @@ async fn stream_round_host_pi(
     reply: &mut Written,
 ) -> Result<llm::HostChatOutcome, llm::HostChatError> {
     let (text, mut pieces) = tokio::sync::mpsc::unbounded_channel();
+    let (tool_tx, mut tool_starts) = tokio::sync::mpsc::unbounded_channel::<String>();
     let request = async move {
+        // 60 s for a plain reply; each tool Pi starts gives it 60 s more, up to 180 s
+        // (pi_client::TOOL_TURN_TIMEOUTS)
         let result = llm::host_pi_chat(
             &state.settings,
             &state.pi_harness,
@@ -1374,17 +1399,32 @@ async fn stream_round_host_pi(
             tools,
             Duration::from_secs(60),
             Some(&text),
+            Some(&tool_tx),
         )
         .await;
         drop(text);
+        drop(tool_tx);
         result
     };
     let relay = async {
-        while let Some(piece) = pieces.recv().await {
-            if is_cancelled(session, talk_gen, &opts.observation_cancel) {
-                return;
+        loop {
+            // text first: what the model wrote before a tool call decides whether a holding line is needed
+            tokio::select! {
+                biased;
+                piece = pieces.recv() => {
+                    let Some(piece) = piece else { return };
+                    if is_cancelled(session, talk_gen, &opts.observation_cancel) {
+                        return;
+                    }
+                    reply.take(&piece);
+                }
+                Some(tool) = tool_starts.recv() => {
+                    if is_cancelled(session, talk_gen, &opts.observation_cancel) {
+                        return;
+                    }
+                    reply.tool_started(&tool, || holding_line(state, session));
+                }
             }
-            reply.take(&piece);
         }
     };
     let (result, ()) = tokio::join!(request, relay);
@@ -1419,6 +1459,33 @@ pub(crate) fn host_pi_agent_name(session: &AvatarSession) -> String {
         return format!("host-{}", sanitize_agent_segment(&session.opt.avatar_id));
     }
     "host-default".to_string()
+}
+
+/// What the host says while a web lookup runs: one of its own holding lines (data::host_lines),
+/// or a plain one when it has none or is playing a role.
+fn holding_line(state: &AppState, session: &AvatarSession) -> String {
+    use rand::seq::IndexedRandom;
+    let immersed = session.role.lock().unwrap().is_some();
+    let own = if immersed {
+        Vec::new()
+    } else {
+        host_lines::load(&state.paths.avatars_dir, &session.opt.avatar_id).holding
+    };
+    if let Some(line) = own.choose(&mut rand::rng()) {
+        return line.clone();
+    }
+    HOLDING_LINES.choose(&mut rand::rng()).copied().unwrap_or(HOLDING_LINES[0]).to_owned()
+}
+
+const HOLDING_LINES: [&str; 3] = ["我查一下，稍等哦。", "稍等，我去查查看。", "这个我得查一查，马上告诉你。"];
+
+/// What the host says when its Pi turn failed before it said anything: silence reads as a hang.
+fn failure_line(looked_up: bool) -> &'static str {
+    if looked_up {
+        "抱歉，这个我没查出来，你换个说法再问我一次吧。"
+    } else {
+        "抱歉，我刚才卡住了，你再说一遍好吗？"
+    }
 }
 
 /// `content` (a text, or parts with pictures) with `note` added as its last line.
@@ -1676,8 +1743,46 @@ pub fn ensure_idle_chat_started(state: Arc<AppState>, session: Arc<AvatarSession
 
 #[cfg(test)]
 mod tests {
-    use super::{time_note, with_note};
+    use super::{Written, failure_line, time_note, with_note};
+    use crate::services::action_tags::{ActionTags, MoodTags};
+    use crate::services::read_script::ReadLine;
     use serde_json::json;
+
+    fn written() -> (Written, tokio::sync::mpsc::UnboundedReceiver<ReadLine>) {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let reply = Written::new(
+            tx, Vec::new(), MoodTags::default(), ActionTags::default(), Vec::new(), None, String::new(), None,
+        );
+        (reply, rx)
+    }
+
+    #[test]
+    fn the_first_web_lookup_says_a_holding_line_outside_the_reply() {
+        let (mut reply, mut said) = written();
+        reply.tool_started("web_search", || "我查一下。".to_owned());
+        reply.tool_started("web_read", || "又查一下。".to_owned());
+        assert_eq!(said.try_recv().unwrap().text, "我查一下。");
+        assert!(said.try_recv().is_err(), "one holding line per turn");
+        assert!(reply.spoken.is_empty(), "the holding line is not the answer");
+        assert!(reply.held);
+    }
+
+    #[test]
+    fn no_holding_line_once_the_model_wrote_something_or_for_other_tools() {
+        let (mut reply, mut said) = written();
+        reply.tool_started("bash", || "我查一下。".to_owned());
+        assert!(said.try_recv().is_err());
+        reply.take("我帮你看看");
+        reply.tool_started("web_search", || "我查一下。".to_owned());
+        assert!(said.try_recv().is_err());
+        assert!(!reply.held);
+    }
+
+    #[test]
+    fn a_failed_lookup_says_it_found_nothing() {
+        assert!(failure_line(true).contains("没查出来"));
+        assert!(failure_line(false).contains("再说一遍"));
+    }
 
     #[test]
     fn the_time_note_names_the_date_weekday_time_and_zone() {

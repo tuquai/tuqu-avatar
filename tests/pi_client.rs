@@ -247,6 +247,41 @@ async fn timeout_kills_process_and_poll_is_some() {
 }
 
 #[tokio::test]
+async fn a_tool_start_gives_the_turn_its_timeout_again() {
+    let tmp = tempdir().unwrap();
+    let role = PiRole::new(fake_role_config("slow-tool-role", tmp.path().join("st")));
+    role.start().await.unwrap();
+
+    // 1.5 s in all with a 1 s timeout: the tool started at 0.6 s gives it until 1.6 s
+    let res = role.ask("slow_tools", Some(Duration::from_secs(1))).await.unwrap();
+    assert_eq!(res.text, "slow done");
+    assert_eq!(res.tools.len(), 1);
+    role.stop().await;
+}
+
+#[tokio::test]
+async fn tools_extend_a_turn_to_three_timeouts_at_most() {
+    let tmp = tempdir().unwrap();
+    let role = PiRole::new(fake_role_config("endless-tool-role", tmp.path().join("et")));
+    role.start().await.unwrap();
+
+    let started = Instant::now();
+    let err = role
+        .ask("endless_tools", Some(Duration::from_millis(400)))
+        .await
+        .unwrap_err();
+    let PiError::Timeout { timeout, .. } = err else {
+        panic!("expected Timeout error, got: {err:?}");
+    };
+    assert_eq!(timeout, Duration::from_millis(1200), "the reported limit is the extended one");
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "a tool every 0.3 s must not keep the turn alive: {:?}",
+        started.elapsed()
+    );
+}
+
+#[tokio::test]
 async fn stream_timeout_kills_process_and_poll_is_some() {
     let tmp = tempdir().unwrap();
     let role = PiRole::new(fake_role_config("stream-to", tmp.path().join("sto")));

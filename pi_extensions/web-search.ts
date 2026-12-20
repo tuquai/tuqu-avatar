@@ -204,8 +204,11 @@ export async function executeWebSearch(
   };
 }
 
-/** Characters of page text returned per `web_read` call. */
-export const READ_CHARS = 6000;
+/**
+ * Characters of page text returned per `web_read` call. Small on purpose: every character goes
+ * into the next model round, and a local model reads a few hundred tokens a second.
+ */
+export const READ_CHARS = 3000;
 /** Raw (decompressed) bytes read from a page before giving up on the rest. */
 export const MAX_PAGE_BYTES = 3 * 1024 * 1024;
 const MAX_REDIRECTS = 4;
@@ -448,7 +451,8 @@ export default function (pi: ExtensionAPI) {
     label: "Web search",
     description:
       "Search the web through SearXNG. Returns up to 6 results with title, url, a short snippet and, for news, the publish date. " +
-      "Snippets rarely hold the actual numbers (weather, prices, scores, schedules): open the best result with web_read before answering. " +
+      "Answer from the snippets when they already hold the answer. Only when they do not (weather, prices, scores, schedules), " +
+      "open the single best result with web_read; one search and at most one page is usually enough, since the listener is waiting. " +
       "Use category \"news\" with time_range \"day\" or \"week\" for recent news. Results default to Chinese (zh-CN); " +
       "pass language \"all\", \"ja\" or \"en\" for local or foreign sources.",
     promptSnippet: "Search the web via SearXNG (title, url, snippet); open results with web_read for the details",
@@ -476,7 +480,8 @@ export default function (pi: ExtensionAPI) {
     label: "Read web page",
     description:
       `Open a public web page (usually a web_search result) and return its readable text, ${READ_CHARS} characters at a time. ` +
-      "Use it when the snippet does not contain the answer. Pass offset to read further. LAN and local addresses are refused.",
+      "Use it only when the snippets do not contain the answer, and answer once the text you have holds it; read further " +
+      "(offset) or another page only if it does not. LAN and local addresses are refused.",
     promptSnippet: "Read the text of a public web page found with web_search",
     parameters: {
       type: "object",

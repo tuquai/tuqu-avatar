@@ -595,9 +595,10 @@ pub async fn host_pi_chat(
     tools: Option<&[Value]>,
     timeout: Duration,
     text: Option<&tokio::sync::mpsc::UnboundedSender<String>>,
+    tool_starts: Option<&tokio::sync::mpsc::UnboundedSender<String>>,
 ) -> Result<HostChatOutcome, HostChatError> {
     let pi_outcome = match text {
-        Some(tx) => harness.stream_host(agent, profile, prompt, timeout, tx).await,
+        Some(tx) => harness.stream_host(agent, profile, prompt, timeout, tx, tool_starts).await,
         None => harness.complete_host(agent, profile, prompt, timeout).await,
     };
     let fallback = match pi_outcome {

@@ -454,6 +454,20 @@ pub struct ToolExecution {
     pub duration_ms: Option<u64>,
 }
 
+/// What a turn reports while it runs, to the callback of [`PiRolePool::ask_with_progress`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PiProgress<'a> {
+    /// A piece of the assistant's text.
+    Text(&'a str),
+    /// A tool (its name) starts running.
+    ToolStart(&'a str),
+}
+
+/// How much longer than its timeout a turn that uses tools may run: each tool start gives the
+/// turn its full timeout again (a search, then reading a page, then the answer each need a model
+/// round), but never more than this many timeouts in all.
+pub const TOOL_TURN_TIMEOUTS: u32 = 3;
+
 /// Streamed event yielded by [`PiRole::stream`].
 #[derive(Debug, Clone)]
 pub enum PiEvent {
@@ -1016,7 +1030,9 @@ impl PiRole {
             guard: Some(guard),
             role_name: self.config.name.clone(),
             req_id,
+            base_timeout: dur,
             timeout_dur: dur,
+            started: TokioInstant::now(),
             deadline: TokioInstant::now() + dur,
             finished: false,
             child_slot: Arc::clone(&self.child_slot),
@@ -1035,7 +1051,7 @@ impl PiRole {
         message: &str,
         req_timeout: Option<Duration>,
     ) -> Result<AskResult, PiError> {
-        self.ask_with_text(message, &[], req_timeout, |_| {}).await
+        self.ask_with_progress(message, &[], req_timeout, |_| {}).await
     }
 
     /// A job on its own: the conversation so far is dropped first, so one task never sees another.
@@ -1046,16 +1062,16 @@ impl PiRole {
         req_timeout: Option<Duration>,
     ) -> Result<AskResult, PiError> {
         self.new_session(Some(self.config.start_timeout)).await?;
-        self.ask_with_text(message, images, req_timeout, |_| {})
+        self.ask_with_progress(message, images, req_timeout, |_| {})
             .await
     }
 
-    async fn ask_with_text(
+    async fn ask_with_progress(
         &self,
         message: &str,
         images: &[PiImage],
         req_timeout: Option<Duration>,
-        mut on_text: impl FnMut(&str) + Send,
+        mut on_progress: impl FnMut(PiProgress<'_>) + Send,
     ) -> Result<AskResult, PiError> {
         let started = Instant::now();
         let mut stream = self
@@ -1075,7 +1091,7 @@ impl PiRole {
         while let Some(ev) = stream.next().await {
             match ev? {
                 PiEvent::TextDelta { delta, .. } => {
-                    on_text(&delta);
+                    on_progress(PiProgress::Text(&delta));
                     delta_text.push_str(&delta);
                     deltas.push(delta);
                 }
@@ -1111,6 +1127,7 @@ impl PiRole {
                     tool_name,
                     args,
                 } => {
+                    on_progress(PiProgress::ToolStart(&tool_name));
                     tools.push(ToolExecution {
                         tool_call_id,
                         tool_name,
@@ -1179,7 +1196,7 @@ impl PiRole {
                     None => &text,
                 };
                 if !remaining.is_empty() {
-                    on_text(remaining);
+                    on_progress(PiProgress::Text(remaining));
                 }
             }
             text
@@ -1313,7 +1330,11 @@ pub struct PiEventStream {
     guard: Option<OwnedMutexGuard<()>>,
     role_name: String,
     req_id: String,
+    /// the turn's own timeout
+    base_timeout: Duration,
+    /// how long the turn may run now: longer than `base_timeout` once tools ran
     timeout_dur: Duration,
+    started: TokioInstant,
     deadline: TokioInstant,
     finished: bool,
     child_slot: Arc<StdMutex<ChildSlot>>,
@@ -1462,6 +1483,7 @@ impl PiEventStream {
                                 .unwrap_or("")
                                 .to_string();
                             let args = val.get("args").cloned().unwrap_or(Value::Null);
+                            self.allow_tool_time();
                             return Some(Ok(PiEvent::ToolExecutionStart {
                                 tool_call_id,
                                 tool_name,
@@ -1543,6 +1565,17 @@ impl PiEventStream {
                     }
                 }
             }
+        }
+    }
+
+    /// A tool starts: the rest of the turn gets the turn's full timeout again, up to
+    /// [`TOOL_TURN_TIMEOUTS`] timeouts from the start.
+    fn allow_tool_time(&mut self) {
+        let cap = self.started + self.base_timeout * TOOL_TURN_TIMEOUTS;
+        let wanted = (TokioInstant::now() + self.base_timeout).min(cap);
+        if wanted > self.deadline {
+            self.deadline = wanted;
+            self.timeout_dur = wanted - self.started;
         }
     }
 
@@ -2038,23 +2071,24 @@ impl PiRolePool {
         message: &str,
         req_timeout: Option<Duration>,
     ) -> Result<AskResult, PiError> {
-        self.ask_with_text(agent, message, req_timeout, |_| {})
+        self.ask_with_progress(agent, message, req_timeout, |_| {})
             .await
     }
 
-    pub(crate) async fn ask_with_text(
+    /// [`Self::ask`] that reports the turn's text and tool starts to `on_progress` as they come.
+    pub async fn ask_with_progress(
         &self,
         agent: &str,
         message: &str,
         req_timeout: Option<Duration>,
-        on_text: impl FnMut(&str) + Send,
+        on_progress: impl FnMut(PiProgress<'_>) + Send,
     ) -> Result<AskResult, PiError> {
         let _permit = match &self.ask_semaphore {
             Some(sem) => Some(sem.acquire().await.expect("pool semaphore never closed")),
             None => None,
         };
         let role = self.get(agent).await?;
-        role.ask_with_text(message, &[], req_timeout, on_text).await
+        role.ask_with_progress(message, &[], req_timeout, on_progress).await
     }
 
     /// [`PiRole::ask_task`] on `agent`'s role, within `max_concurrent_asks`.
