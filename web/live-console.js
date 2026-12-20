@@ -1,13 +1,24 @@
 // Answers live comments and thanks gifts through the avatar in OBS. The stream page mounts it:
 // LiveConsole.mount({ target }) where target() is the OBS session to answer through,
 // { sessionid, pair, persona, tts, name }, or null while OBS has none. Reads comments from the
-// source chosen on the stream page (LiveEvents.readSource). Keep one stream page open, or the
-// avatar answers twice.
+// source chosen on the stream page (LiveEvents.readSource).
 const LiveConsole = { mount(ctx) {
   const $ = (id) => document.getElementById(id);
   const inbox = new LiveEvents.Inbox();
   const enabled = kind => $(kind === 'chat' ? 'liveReply' : 'liveThanks').checked;
   const report = message => { $('liveState').textContent = message; };
+  // One OBS pair per origin. The last tab to enable interaction takes over.
+  const ownerKey = 'live.activeTab';
+  const tab = Math.random().toString(36).slice(2);
+  function ownsInteraction() {
+    if (!active) return false;
+    if (localStorage.getItem(ownerKey) === tab) return true;
+    stop('另一个标签页已开启互动，本页已关闭互动。');
+    return false;
+  }
+  addEventListener('storage', event => {
+    if (event.key === ownerKey) ownsInteraction();
+  });
   let active = false, connection = null, reconnect, timer, inFlight, nextAt = 0;
   let source = LiveEvents.readSource(localStorage);
   let target = null;
@@ -82,7 +93,7 @@ const LiveConsole = { mount(ctx) {
   }
 
   function drain() {
-    if (!active || !target || inFlight || !inbox.items.length) return;
+    if (!active || !target || inFlight || !inbox.items.length || !ownsInteraction()) return;
     const wait = nextAt - Date.now();
     if (wait > 0) {
       if (source.kind === 'ssn') {
@@ -99,7 +110,8 @@ const LiveConsole = { mount(ctx) {
 
   function receive(event) {
     if (!event || !active || !target || !enabled(event.kind)) return;
-    inbox.add({ ...event, receivedAt: Date.now() });
+    const added = inbox.add({ ...event, receivedAt: Date.now() });
+    if (!added && source.kind === 'ssn' && event.kind === 'chat') ssn.duplicates++;
     // Background tabs can throttle repeating timers past a comment's entire lifetime.
     if (source.kind === 'ssn') drain();
   }
@@ -149,6 +161,7 @@ const LiveConsole = { mount(ctx) {
           ? `Social Stream Ninja 已收到 ${received} 条消息，其中 X ${fromX} 条。`
           : '已连接 Social Stream Ninja 转发服务器，等待新消息。';
         if (tested) state += '已收到测试消息，转发正常。';
+        if (ssn.duplicates) state += `已忽略重复弹幕 ${ssn.duplicates} 条。`;
         if (opens > 1) state += `已重连 ${opens - 1} 次。`;
         if (!target) state += '等待 OBS 里的主播重新连上。';
         if (!enabled('chat')) state += '自动回弹幕已关闭。';
@@ -172,8 +185,8 @@ const LiveConsole = { mount(ctx) {
         if (!event) return;
         ssn.received++;
         if (event.platform === 'x' || event.platform === 'twitter') ssn.fromX++;
-        status();
         receive(event);
+        if (active) status();
       };
       function clear() {
         $('liveReply').onchange = $('liveThanks').onchange = null;
@@ -230,9 +243,11 @@ const LiveConsole = { mount(ctx) {
   $('liveStart').onclick = () => {
     if (active) return stop();
     if (!target || !source) return;
+    try { localStorage.setItem(ownerKey, tab); }
+    catch { return report('无法保存互动状态，请检查浏览器是否允许此网站使用本地存储。'); }
     active = true;
     nextAt = 0;
-    ssn = { received: 0, fromX: 0, opens: 0, lastRetry: 0, tested: false };
+    ssn = { received: 0, fromX: 0, duplicates: 0, opens: 0, lastRetry: 0, tested: false };
     render();
     connect();
     if (source.kind !== 'ssn') timer = setInterval(drain, 500);

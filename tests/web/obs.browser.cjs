@@ -22,13 +22,14 @@ const status = {
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
   try {
-    const page = await browser.newPage();
+    const context = await browser.newContext();
+    const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
     let sessions = [];
     let finishSpeech;
     const calls = [];
-    await page.route(base + '/**', async (route) => {
+    await context.route(base + '/**', async (route) => {
       const url = new URL(route.request().url());
       const p = url.pathname;
       if (/^\/[a-z0-9-]+\.(html|m?js|css)$/.test(p)) return route.fulfill({ path: path.join(web, p.slice(1)) });
@@ -180,10 +181,29 @@ const status = {
     await ssn.close();
     await page.waitForFunction(() => document.querySelector('#liveState').textContent.includes('重连 1 次'), null, { timeout: 3000 });
     assert.match(await page.textContent('#liveState'), /X 2 条/);
+    await page.evaluate(() => {
+      const now = Date.now;
+      Date.now = () => now() + 90000;
+    });
+    ssn.send(JSON.stringify({ chatname: 'X viewer', chatmessage: '新消息', type: 'x', id: 177 }));
+    await page.waitForFunction(() => document.querySelector('#liveState').textContent.includes('X 3 条'));
+    assert.match(await page.textContent('#liveState'), /已忽略重复弹幕 1 条/);
+    assert.equal(calls.length, 5, 'a delayed replay after reconnect must not make a second request');
     ssn.send(JSON.stringify({ chatname: 'Mia', chatmessage: 'hello <b>there</b>', type: 'youtube', id: 77, userid: 'm' }));
     event = await nextCall(6);
     assert.deepEqual([event.platform, event.text], ['youtube', 'hello there']);
-    await page.click('#liveStart');
+    const other = await context.newPage();
+    let otherSsn;
+    await other.routeWebSocket('wss://io.socialstream.ninja/join/AbC123x/4', peer => { otherSsn = peer; });
+    await other.goto(base + '/stream.html');
+    await other.click('#liveStart');
+    await other.waitForFunction(() => document.querySelector('#liveState').textContent.includes('已连接 Social Stream Ninja'));
+    await page.waitForFunction(() => document.querySelector('#liveState').textContent.includes('另一个标签页'), null, { timeout: 2000 });
+    assert.equal(await page.textContent('#liveStart'), '开启互动');
+    otherSsn.send(JSON.stringify({ chatname: 'Mia', chatmessage: 'next', type: 'youtube', id: 78 }));
+    assert.equal((await nextCall(7)).text, 'next');
+    await other.close();
+    console.log('PASS the newly enabled tab takes over interaction from the previous tab');
     await page.fill('#ssnSession', '');
     await page.waitForFunction(() => document.getElementById('liveStart').disabled, null, { timeout: 3000 });
     console.log('PASS Twitch chat (anonymous), the local endpoint and Social Stream Ninja feed the same answers');

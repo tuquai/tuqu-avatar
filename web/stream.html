@@ -326,7 +326,7 @@ pre { margin: 12px 0 0; padding: 12px; background: var(--panel-2); border: 1px s
     <p class="hint" id="liveTiming" hidden></p>
     <p class="hint" id="obsDelay" hidden></p>
     <ol class="steps">
-      <li>互动作用于 OBS 里的主播，不用打开预览页。直播时保持这个页面打开，只开一个，否则主播会回复两次。</li>
+      <li>直播时保持本页打开，无需打开预览页。同一浏览器、同一地址下，最后开启互动的标签页负责回复。请勿在其他浏览器或电脑上同时开启互动。</li>
       <li>本机试播间和公网直播间的弹幕、礼物由试播间自己转给主播，不需要在这里开启。</li>
       <li>弹幕回复调用直播回复 API，可能产生模型费用。礼物优先，连送结束后合并感谢。弹幕联网搜索会增加等待时间和费用。</li>
     </ol>
@@ -366,7 +366,6 @@ const store = {
 };
 
 const obs = new ObsClient();
-let canvas = null;       // { width, height } OBS is set to, once read
 let rehearsal = null;    // { server, key, viewer, running, ... }
 let platform = null;     // the chosen card
 let statusTimer = null, lastBytes = null;
@@ -460,8 +459,7 @@ async function connectObs(auto = false) {
     tabPass.set(password);
     pill($('obsPill'), 'OBS ' + version.obsVersion, 'ok');
     const video = await obs.call('GetVideoSettings');
-    canvas = { width: video.baseWidth, height: video.baseHeight };
-    msg($('obsMsg'), `已连接。OBS 现在的画布是 ${canvas.width}×${canvas.height}。`, 'good');
+    showVideoSettings(video);
     checkObsDelay();
     pollStatus();
   } catch (e) {
@@ -578,15 +576,26 @@ for (const r of document.querySelectorAll('input[name="orient"]')) r.onchange = 
   if (r) r.checked = true;
 }
 
-// Sets up the scene for `o`; with quiet, an OBS already set to that size is left as it is.
+function showVideoSettings({ baseWidth, baseHeight, outputWidth, outputHeight }) {
+  msg($('obsMsg'), `已连接。OBS 画布 ${baseWidth}×${baseHeight}，输出 ${outputWidth}×${outputHeight}。`, 'good');
+}
+
+// OBS settings can change after connecting. Check both sizes before skipping setup.
 async function configure(o = orient(), { quiet = false } = {}) {
   const want = size(o);
-  if (quiet && canvas && canvas.width === want.width && canvas.height === want.height) return;
+  if (quiet) {
+    const video = await obs.call('GetVideoSettings');
+    if (video.baseWidth === want.width && video.baseHeight === want.height &&
+        video.outputWidth === want.width && video.outputHeight === want.height) {
+      showVideoSettings(video);
+      return;
+    }
+  }
   $('setupLog').innerHTML = '';
   const step = (text) => { const li = document.createElement('li'); li.textContent = text; $('setupLog').append(li); };
   if (!obsPair) await loadPair();
   await setupObs(obs, { url: sourceUrl(), ...want }, step);
-  canvas = want;
+  showVideoSettings(await obs.call('GetVideoSettings'));
 }
 $('btnSetup').onclick = async () => {
   $('btnSetup').disabled = true;

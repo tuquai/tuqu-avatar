@@ -329,6 +329,24 @@ function mockObs() {
     assert.deepEqual([obs.video.baseWidth, obs.video.baseHeight], [720, 1280]);
     console.log('PASS a vertical platform switches OBS back to 9:16');
 
+    // X must keep the selected direction, including a base canvas with stale output scaling.
+    obs.video.outputWidth = 1280;
+    obs.video.outputHeight = 720;
+    for (const [aspect, width, height, fit] of [['9:16', 720, 1280, 'cover'], ['16:9', 1280, 720, 'contain']]) {
+      await page.click(`label:has(input[name="orient"][value="${aspect}"])`);
+      await page.click('.card[data-id="x"]');
+      await page.fill('#pServer', 'rtmp://push.example.com/x');
+      await page.fill('#pKey', 'x-key');
+      await page.click('#pApplyOnly');
+      await page.waitForFunction(() => document.getElementById('pMsg').textContent.includes('已填入 OBS'));
+      assert.deepEqual([obs.video.baseWidth, obs.video.baseHeight, obs.video.outputWidth, obs.video.outputHeight],
+        [width, height, width, height]);
+      const source = obs.inputs['图趣千颜主播'];
+      const params = new URL(source.url).searchParams;
+      assert.deepEqual([source.width, source.height, params.get('aspect'), params.get('fit')], [width, height, aspect, fit]);
+    }
+    console.log('PASS X follows the selected portrait or landscape layout and corrects mismatched output');
+
     voices.length = 0;
     await page.reload();
     await page.waitForFunction(() => document.getElementById('avatar').value === 'mia');

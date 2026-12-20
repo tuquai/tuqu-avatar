@@ -61,6 +61,30 @@ test('Social Stream Ninja: chat with markup, gifts, tips and events', () => {
   assert.equal(L.fromSsn({action:'clear'}), null);
 });
 
+test('X replay with a new relay ID is scoped to the same account and expires', () => {
+  const q = new Inbox();
+  const packet = { type: 'x', username: 'viewer', chatname: 'Viewer', chatmessage: 'say &#039;hi&#039;' };
+  q.add(L.fromSsn({ ...packet, id: 1 }), 0);
+  assert.equal(q.take(0).text, "say 'hi'");
+  q.add(L.fromSsn({ ...packet, id: 2, type: 'twitter', chatmessage: "say 'hi'", textonly: true }), 90000);
+  assert.equal(q.take(90000), undefined);
+  q.add(L.fromSsn({ ...packet, id: 3, username: 'another' }), 91000);
+  assert.equal(q.take(91000).sender, 'another');
+  q.add(L.fromSsn({ ...packet, id: 4 }), 121000);
+  assert.equal(q.take(121000).sender, 'viewer');
+});
+
+test('X native message IDs distinguish new requests from delayed deliveries', () => {
+  const q = new Inbox();
+  const comment = (id, messageId) => L.fromSsn({ type: 'x', id, chatname: 'A', chatmessage: 'hi', meta: { messageId } });
+  q.add(comment(4, 'a'), 0);
+  assert.ok(q.take(0));
+  q.add(comment(5, 'a'), 90000);
+  assert.equal(q.take(90000), undefined);
+  q.add(comment(6, 'b'), 91000);
+  assert.ok(q.take(91000));
+});
+
 test('local events keep only the chat and gift fields', () => {
   assert.deepEqual(L.fromLocal({kind:'gift', name:'阿蓝', sender:'u', id:'1', gift:'小心心', count:120000, platform:'douyin', extra:1}),
     {kind:'gift', sender:'u', name:'阿蓝', id:'1', platform:'douyin', gift:'小心心', count:9999});

@@ -76,7 +76,7 @@ const LiveEvents = (() => {
   const plain = html => html
     .replace(/<img\b[^>]*\balt="([^"]*)"[^>]*>/gi, '$1')
     .replace(/<[^>]*>/g, '')
-    .replace(/&(lt|gt|quot|#39|nbsp|amp);/g, (_, e) => ({ lt: '<', gt: '>', quot: '"', '#39': "'", nbsp: ' ', amp: '&' })[e]);
+    .replace(/&(lt|gt|quot|#39|#039|nbsp|amp);/g, (_, e) => ({ lt: '<', gt: '>', quot: '"', '#39': "'", '#039': "'", nbsp: ' ', amp: '&' })[e]);
 
   // A Social Stream Ninja message (its API server, channel 4). Fields per its api.md.
   function fromSsn(data) {
@@ -94,7 +94,14 @@ const LiveEvents = (() => {
     }
     if (data.event) return null;  // follows, joins, raids, viewer counts
     const message = text(data.textonly ? data.chatmessage : plain(String(data.chatmessage || '')), 160);
-    return message ? { kind: 'chat', ...base, text: message } : null;
+    if (!message) return null;
+    if (platform === 'x' || platform === 'twitter') {
+      // SSN's capture counter can change when a chat page resends a row.
+      base.sender = str(data.userid || data.username || data.chatname, 64);
+      const nativeId = str(data.meta?.messageId, 64);
+      base.replayKey = JSON.stringify(['x', base.sender, nativeId, nativeId ? '' : message]);
+    }
+    return { kind: 'chat', ...base, text: message };
   }
 
   // An event this server relays from /api/live/events (already checked there).
@@ -109,18 +116,19 @@ const LiveEvents = (() => {
   class Inbox {
     seen = new Map();
     items = [];
-    add(event, now = Date.now()) {
+    add({ replayKey, ...event }, now = Date.now()) {
       const { kind, sender, id, text, gift, count } = event;
-      const key = [kind, sender, id, gift, id ? '' : text || count].join('|');
+      const key = replayKey || [kind, sender, id, gift, id ? '' : text || count].join('|');
       const comment = kind === 'chat' && 'text:' + text;
       for (const [k, expiry] of this.seen) if (expiry <= now) this.seen.delete(k);
-      if (this.seen.has(key) || (comment && this.seen.has(comment))) return;
-      this.seen.set(key, now + (id ? 120000 : 3000));
+      if (this.seen.has(key) || (comment && this.seen.has(comment))) return false;
+      this.seen.set(key, now + (replayKey || id ? 120000 : 3000));
       if (comment) this.seen.set(comment, now + 15000);
       while (this.seen.size > 1000) this.seen.delete(this.seen.keys().next().value);
       const same = this.items.filter(item => item.kind === kind);
       if (same.length >= (comment ? 5 : 20)) this.items.splice(this.items.indexOf(same[0]), 1);
       this.items.push({ ...event, expires: now + (comment ? 30000 : 120000) });
+      return true;
     }
     take(now = Date.now()) {
       this.items = this.items.filter(item => item.expires > now);
