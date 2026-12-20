@@ -177,10 +177,15 @@ pre { margin: 12px 0 0; padding: 12px; background: var(--panel-2); border: 1px s
 
   <section aria-labelledby="h-avatar">
     <h2 id="h-avatar"><span class="no">02</span>主播画面</h2>
-    <p class="lead">选主播和画面方向，一键把 OBS 设好：新建「图趣千颜」场景，加入主播的浏览器源，声音交给 OBS，画面适配画布。</p>
+    <p class="lead">声音会自动保存到所选主播，与控制台共用。选好画面方向后，点「一键配置 OBS」创建「图趣千颜」场景并接入画面和声音。</p>
     <div class="grid">
       <label for="avatar">主播</label>
       <div class="line"><select id="avatar" aria-label="主播"><option value="">正在读取…</option></select></div>
+      <label for="voice">声音</label>
+      <div style="min-width:0">
+        <div class="line"><select id="voice" disabled aria-describedby="voiceMsg"><option value="">正在读取…</option></select></div>
+        <p class="hint" id="voiceMsg" role="status" hidden></p>
+      </div>
       <span id="lblOrient" style="color:var(--dim)">画面方向</span>
       <div class="seg" role="radiogroup" aria-labelledby="lblOrient">
         <label><input type="radio" name="orient" value="9:16" checked>竖屏 9:16<small>720×1280</small></label>
@@ -394,7 +399,7 @@ function refreshSource() {
 }
 function refreshButtons() {
   const on = obs.connected;
-  $('btnSetup').disabled = !on || !$('avatar').value;
+  $('btnSetup').disabled = !on || !$('avatar').value || $('avatar').disabled;
   $('btnRehearse').disabled = !on || !rehearsal;
   $('pApply').disabled = $('pApplyOnly').disabled = !on || !platform;
   $('btnObs').textContent = on ? '断开' : '连接 OBS';
@@ -464,11 +469,56 @@ $('obsRemember').onchange = () => {
 
 // ---- 02 avatar and OBS scene
 let personas = {};
+let voiceEngine;
+function renderVoice() {
+  const avatar = $('avatar').value, host = personas[avatar], select = $('voice');
+  const own = host?.voices || [];
+  const others = (voiceEngine?.voices || []).filter(v => !own.some(o => o.id === v.id));
+  const empty = !avatar ? '请先选择主播' : !host ? '这位主播还没有人设'
+    : !voiceEngine?.ok ? '语音服务未连接，请检查后刷新'
+    : !own.length && !others.length ? '还没有声音，请先在控制台添加' : '';
+  select.disabled = !!empty;
+  $('voiceMsg').hidden = true;
+  if (empty) {
+    select.replaceChildren(new Option(empty, ''));
+    return;
+  }
+  const options = list => list.map(v => `<option value="${esc(v.id)}">${esc(v.name || v.id)}</option>`).join('');
+  select.innerHTML = (host.voice_id ? '' : '<option value="" disabled>请选择声音</option>')
+    + (own.length ? `<optgroup label="${esc(host.name || avatar)}的声音">${options(own)}</optgroup>` : '')
+    + (others.length ? `<optgroup label="语音库里的其他声音">${options(others)}</optgroup>` : '');
+  select.value = host.voice_id || '';
+}
+$('voice').onchange = async () => {
+  const avatar = $('avatar').value, host = personas[avatar], voice_id = $('voice').value;
+  const hint = $('voiceMsg');
+  $('avatar').disabled = $('voice').disabled = $('btnSetup').disabled = true;
+  hint.hidden = false;
+  msg(hint, '正在保存声音…', 'busy');
+  try {
+    const r = await fetch('/api/console/host-voice/use', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ avatar, voice_id }), signal: AbortSignal.timeout(15000),
+    }).then(res => res.json());
+    if (r.code !== 0) throw new Error(r.msg);
+    if (r.data.voice_id !== voice_id) throw new Error('声音已变更，请刷新后重试');
+    host.voice_id = r.data.voice_id;
+    if (obsTarget?.avatar === avatar) obsTarget.tts = { voice_id: host.voice_id };
+    msg(hint, '声音已保存。已连接的试播间或公网直播间需重新配置 OBS 才会换声。', 'good');
+  } catch (e) {
+    $('voice').value = host.voice_id || '';
+    msg(hint, '换声音失败：' + e.message, 'bad');
+  } finally {
+    $('avatar').disabled = $('voice').disabled = false;
+    refreshButtons();
+  }
+};
 async function loadAvatars() {
   try {
     await loadPair().catch((e) => msg($('setupMsg'), '读取 OBS 配对失败：' + e.message, 'bad'));
     const d = (await (await fetch('/api/console/status', { cache: 'no-store' })).json()).data;
     httpPort = d.http_port || 0;
+    voiceEngine = d.engines?.voxcpm2;
     const names = personas = d.avatar_personas || {};
     const list = d.avatars || [];
     $('avatar').innerHTML = list.length
@@ -480,12 +530,14 @@ async function loadAvatars() {
     $('avatar').innerHTML = '<option value="">读取主播失败</option>';
     msg($('setupMsg'), '读取主播失败：' + e.message, 'bad');
   }
+  renderVoice();
   refreshSource();
   if ($('avatar').value) editShow($('avatar').value);
 }
 const editShow = giftShowEditor($('giftShow'), '/api/console/gift-show');
 $('avatar').onchange = () => {
   store.set('stream.avatar', $('avatar').value);
+  renderVoice();
   refreshSource();
   if ($('avatar').value) editShow($('avatar').value);
 };
@@ -878,7 +930,7 @@ async function watchObsSession() {
     const ours = obsPair ? (d.data?.sessions || []).filter((s) => s.obs_pair === obsPair) : [];
     if (ours.length === 1) {
       const p = personas[ours[0].avatar_id] || {};
-      next = { sessionid: ours[0].sessionid, pair: obsPair, name: p.name || ours[0].avatar_id,
+      next = { sessionid: ours[0].sessionid, pair: obsPair, avatar: ours[0].avatar_id, name: p.name || ours[0].avatar_id,
         persona: p.system_prompt || '', tts: p.voice_id ? { voice_id: p.voice_id } : undefined };
     }
   } catch {}

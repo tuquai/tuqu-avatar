@@ -69,6 +69,14 @@ function mockObs() {
     const obs = mockObs();
     const shows = {};
     const posted = [];
+    const voices = [{ id: 'v-mia', name: '米娅' }, { id: 'v-luna', name: '露娜' }];
+    const hosts = {
+      luna: { name: '露娜', voice_id: 'v-luna', voices: [voices[1]] },
+      mia: { name: '米娅', voice_id: 'v-mia', voices: [voices[0]] },
+      newHost: { name: '新主播', voice_id: null, voices: [] },
+    };
+    const savedVoices = [];
+    let rejectVoice = false;
     await page.routeWebSocket(/:4455/, (ws) => obs.route(ws));
     await page.route(base + '/**', (route) => {
       const url = new URL(route.request().url());
@@ -76,9 +84,17 @@ function mockObs() {
         return route.fulfill({ path: path.join(web, url.pathname.slice(1)), contentType: url.pathname.endsWith('.mjs') ? 'text/javascript' : undefined });
       }
       if (url.pathname === '/api/console/status') {
-        return route.fulfill({ json: { code: 0, data: { avatars: ['luna', 'mia'], default_avatar: 'luna',
-          avatar_personas: { luna: { name: '露娜' }, mia: { name: '米娅' } } } } });
+        return route.fulfill({ json: { code: 0, data: { avatars: Object.keys(hosts), default_avatar: 'luna',
+          avatar_personas: hosts, engines: { voxcpm2: { ok: true, voices } } } } });
       }
+      if (url.pathname === '/api/console/host-voice/use') {
+        const body = route.request().postDataJSON();
+        savedVoices.push(body);
+        if (rejectVoice) return route.fulfill({ json: { code: -1, msg: '语音库里没有这个声音' } });
+        hosts[body.avatar].voice_id = body.voice_id;
+        return route.fulfill({ json: { code: 0, data: { ...body, voices: hosts[body.avatar].voices } } });
+      }
+      if (url.pathname === '/api/console/live-event') return route.fulfill({ json: { code: 0, data: { result: 'spoken', text: '谢谢' } } });
       if (url.pathname === '/api/console/gift-show') {
         const id = url.searchParams.get('avatar');
         if (route.request().method() === 'POST') shows[id] = route.request().postDataJSON();
@@ -87,7 +103,9 @@ function mockObs() {
         return route.fulfill({ json: { code: 0, data: { choices, show: shows[id] } } });
       }
       if (url.pathname === '/api/console/obs/pair') return route.fulfill({ json: { code: 0, data: { pair: 'c'.repeat(32) } } });
-      if (url.pathname === '/api/admin/sessions') return route.fulfill({ json: { code: 0, data: { sessions: [] } } });
+      if (url.pathname === '/api/admin/sessions') return route.fulfill({ json: { code: 0, data: {
+        sessions: [{ avatar_id: 'luna', sessionid: 'obs', obs_pair: 'c'.repeat(32) }],
+      } } });
       if (url.pathname === '/api/stream/rehearsal') {
         return route.fulfill({ json: { code: 0, data: { server: 'rtmp://192.168.1.9:1935/live', key: 'a'.repeat(32),
           viewer: 'http://192.168.1.9:18250/r/' + 'b'.repeat(32) + '/', running: true, live: false, paired: false } } });
@@ -108,6 +126,33 @@ function mockObs() {
     await page.waitForSelector('#giftShow [data-key="heart"]');
     assert.equal(await page.getAttribute('#giftStudio', 'href'), 'https://tuqu.ai/avatar/studio', 'no local avatar id in the studio link');
     console.log('PASS twelve platform tiles in the reference order, gift show for the default avatar');
+
+    const voice = page.getByLabel('声音', { exact: true });
+    assert.deepEqual(await voice.locator('option').allTextContents(), ['露娜', '米娅']);
+    assert.equal(await voice.inputValue(), 'v-luna');
+    await page.selectOption('#avatar', 'mia');
+    assert.equal(await voice.inputValue(), 'v-mia');
+    await page.selectOption('#avatar', 'newHost');
+    assert.equal(await voice.inputValue(), '', 'no voice is selected implicitly');
+    assert.ok(await voice.isEnabled());
+    assert.deepEqual(await voice.locator('option:enabled').allTextContents(), ['米娅', '露娜']);
+    await page.selectOption('#avatar', 'luna');
+    await page.waitForSelector('#liveTest:enabled');
+    await voice.selectOption('v-mia');
+    await page.waitForSelector('#voiceMsg.good');
+    assert.deepEqual(savedVoices, [{ avatar: 'luna', voice_id: 'v-mia' }]);
+    const event = page.waitForRequest('**/api/console/live-event');
+    await page.click('#liveTest');
+    assert.deepEqual((await event).postDataJSON().tts, { voice_id: 'v-mia' });
+    await page.reload();
+    await page.waitForFunction(() => document.getElementById('avatar').value === 'luna');
+    assert.equal(await voice.inputValue(), 'v-mia');
+    rejectVoice = true;
+    await voice.selectOption('v-luna');
+    await page.waitForSelector('#voiceMsg.bad');
+    assert.match(await page.textContent('#voiceMsg'), /语音库里没有这个声音/);
+    assert.equal(await voice.inputValue(), 'v-mia');
+    console.log('PASS each host can borrow a saved voice, use it immediately in OBS and keep it after reload or a failed change');
 
     // 05. the comment source: TikFinity by default, follows the platform, keeps what each needs
     const savedSource = () => page.evaluate(() => JSON.parse(localStorage.getItem('live.source') || 'null'));
@@ -265,6 +310,14 @@ function mockObs() {
     await page.waitForFunction(() => document.getElementById('pMsg').textContent.includes('已填入 OBS'));
     assert.deepEqual([obs.video.baseWidth, obs.video.baseHeight], [720, 1280]);
     console.log('PASS a vertical platform switches OBS back to 9:16');
+
+    voices.length = 0;
+    await page.reload();
+    await page.waitForFunction(() => document.getElementById('avatar').value === 'mia');
+    await page.selectOption('#avatar', 'newHost');
+    assert.ok(await voice.isDisabled());
+    assert.match(await voice.textContent(), /还没有声音/);
+    console.log('PASS an empty library gives guidance without blocking avatar selection');
 
     assert.deepEqual(errors, []);
     console.log('PASS zero uncaught page errors');
