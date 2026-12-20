@@ -284,7 +284,7 @@ pre { margin: 12px 0 0; padding: 12px; background: var(--panel-2); border: 1px s
     <div class="seg four" role="radiogroup" aria-label="弹幕来源">
       <label><input type="radio" name="src" value="tikfinity">TikTok<small>TikFinity</small></label>
       <label><input type="radio" name="src" value="twitch">Twitch<small>公开聊天</small></label>
-      <label><input type="radio" name="src" value="ssn">YouTube 等<small>Social Stream Ninja</small></label>
+      <label><input type="radio" name="src" value="ssn">X、YouTube 等<small>Social Stream Ninja</small></label>
       <label><input type="radio" name="src" value="local">本机接口<small>抖音、B 站等</small></label>
     </div>
     <p class="hint" id="srcFollow"></p>
@@ -297,6 +297,12 @@ pre { margin: 12px 0 0; padding: 12px; background: var(--panel-2); border: 1px s
       <div class="grid hidden" id="ssnRow">
         <label for="ssnSession">Session ID</label>
         <div class="line"><input id="ssnSession" class="mono" autocomplete="off" spellcheck="false" placeholder="session= 后面那段，或整条链接"></div>
+        <label for="xBroadcast">X 直播观看链接</label>
+        <div style="min-width:0">
+          <div class="line"><input id="xBroadcast" type="url" autocomplete="off" spellcheck="false" placeholder="https://x.com/i/broadcasts/…">
+            <button id="openXChat" disabled>打开 X 聊天页 ↗</button></div>
+          <p class="hint" id="xHelp">仅 X 直播需要。请在装有扩展的浏览器打开聊天页并保持打开。用桌面版时，在应用内添加 X Live 来源。</p>
+        </div>
       </div>
       <div class="hidden" id="localRow">
         <div class="line"><input id="localUrl" class="mono" readonly aria-label="本机接口地址"><button id="copyLocal">复制地址</button></div>
@@ -763,7 +769,8 @@ const SOURCE_STEPS = {
     '安装 <a href="https://socialstream.ninja/" target="_blank" rel="noopener">Social Stream Ninja</a>（免费开源的浏览器扩展），打开你直播间的聊天页。它支持 YouTube、Facebook、Instagram、X、Kick 等平台，以它的支持列表为准。',
     '在它的 Global settings → Mechanics 里打开「Enable remote API control of extension」和「Send chat messages to API server」。',
     '把 Session ID 填到下面：它的 dock 链接里 session= 后面那段，也可以粘贴整条链接。',
-    '弹幕会经过 Social Stream Ninja 的服务器（io.socialstream.ninja）转发到直播控制台。',
+    '点击「开启互动」，等观众发一条新消息。弹幕经 io.socialstream.ninja 转发，页面不会补读历史消息。',
+    '排查时先取消勾选自动回弹幕和自动谢礼物，再点扩展的「Send Test message」。若下方收到测试消息但 X 仍为 0，请检查扩展对 x.com 的访问权限，刷新直播聊天页。测完恢复勾选。',
   ],
   local: [
     '抖音、快手、B 站、视频号、小红书没有给个人主播开放弹幕接口，图趣千颜不内置读取。用任何能读到弹幕的工具或脚本，把弹幕和礼物发到下面的地址，主播就会回应。',
@@ -804,6 +811,21 @@ for (const radio of document.querySelectorAll('input[name="src"]')) {
 }
 $('twitchChannel').oninput = () => { saveSource({ channel: LiveEvents.twitchChannel($('twitchChannel').value) || $('twitchChannel').value.trim() }); checkSource(); };
 $('ssnSession').oninput = () => { saveSource({ session: LiveEvents.ssnSession($('ssnSession').value) || $('ssnSession').value.trim() }); checkSource(); };
+// Open only the public X chat surface. SSN captures new comments there, not on Producer.
+const xHelp = $('xHelp').textContent;
+function xChatUrl() {
+  const match = /^https:\/\/(?:www\.)?x\.com\/i\/broadcasts\/([a-zA-Z0-9_-]+)\/?(?:[?#].*)?$/.exec($('xBroadcast').value.trim());
+  return match ? 'https://x.com/i/broadcasts/' + match[1] + '?socialstream=chat' : '';
+}
+$('xBroadcast').oninput = () => {
+  $('openXChat').disabled = !xChatUrl();
+  if ($('xBroadcast').value && !xChatUrl()) msg($('xHelp'), '请粘贴本场直播的观看链接，格式为 https://x.com/i/broadcasts/…', 'bad');
+  else msg($('xHelp'), xHelp);
+};
+$('openXChat').onclick = () => {
+  const url = xChatUrl();
+  if (url) window.open(url, '_blank', 'noopener,noreferrer');
+};
 // Picking a platform in 04 picks the matching source here; it can still be changed.
 function followPlatform(p) {
   const kind = SOURCE_FOR[p.id] || 'local';

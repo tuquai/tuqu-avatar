@@ -105,12 +105,42 @@ const LiveConsole = { mount(ctx) {
     ssn(onDrop) {
       report('正在连接 Social Stream Ninja…');
       const ws = new WebSocket('wss://io.socialstream.ninja/join/' + encodeURIComponent(source.session) + '/4');
-      ws.onopen = () => report('已连接 Social Stream Ninja。请确认扩展已打开直播间的聊天，并开启「Send chat messages to API server」。');
-      ws.onmessage = ({ data }) => {
-        try { receive(LiveEvents.fromSsn(JSON.parse(data))); } catch {}
+      let received = 0, fromX = 0, tested = false;
+      function status() {
+        let state = received
+          ? `Social Stream Ninja 已收到 ${received} 条消息，其中 X ${fromX} 条。`
+          : '已连接 Social Stream Ninja 转发服务器，等待新消息。';
+        if (tested) state += '已收到测试消息，转发正常。';
+        if (!target) state += '等待 OBS 里的主播重新连上。';
+        if (!enabled('chat')) state += '自动回弹幕已关闭。';
+        if (!enabled('gift')) state += '自动谢礼物已关闭。';
+        report(state);
+      }
+      ws.onopen = () => {
+        status();
+        $('liveReply').onchange = $('liveThanks').onchange = status;
       };
-      ws.onclose = () => onDrop('未连上 Social Stream Ninja');
-      return () => { ws.onclose = null; ws.close(); };
+      ws.onmessage = ({ data }) => {
+        let packet;
+        try { packet = JSON.parse(data); } catch { return; }
+        if (packet?.meta?.testMessage === true) {
+          tested = true;
+          status();
+          return;
+        }
+        const event = LiveEvents.fromSsn(packet);
+        if (!event) return;
+        received++;
+        if (event.platform === 'x' || event.platform === 'twitter') fromX++;
+        status();
+        receive(event);
+      };
+      function clear() {
+        $('liveReply').onchange = $('liveThanks').onchange = null;
+        ws.onopen = ws.onmessage = ws.onclose = null;
+      }
+      ws.onclose = () => { clear(); onDrop('未连上 Social Stream Ninja'); };
+      return () => { clear(); ws.close(); };
     },
     local(onDrop) {
       report('正在打开本机接口…');
